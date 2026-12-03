@@ -1,0 +1,8 @@
+# Review of Brief rev. 4 (conditional thesis)
+
+No Must. Restating the idea after the first results, with the Brief's own fallback invoked, is right; the open question (can the regime be detected from the coreset, with its pre-test cost) is the useful one. Three Shoulds, all about not stating more than the data carry:
+
+1. **The regime variable is carried by one split.** In `target_distances.csv` D_acc is 0 for the median target of every split except `top` (family-out and size-out means 0.000–0.001; top 0.044), so "distance above the source range" is in effect "top-accuracy targets" until the dose-response within `top` is shown (asked of `experiment-repo` in #6). Word C3 as "top-accuracy targets (above the range)" unless that result supports the general form.
+2. **"Including family-out and size-out" for the predictors needs the near-duplicate check** (fine-tunes and merges stay among the sources; D_nn minima ≈ 0.001–0.006 per family). Also asked in `experiment-repo`#6. Keep the sentence conditional on it.
+3. **Ranking bullet disagrees with the Preregistration.** The Brief says the shared-subset pairwise design "is the test that decides"; Preregistration rev. 2 says `pps` (π ∝ sqrt(p(1−p))) already is the disagreement-weighted pairwise allocation under an approximation, and the residual-variance and target-adaptive versions are not tested. State which designs were tried and that the untried ones leave the ranking question open, rather than presenting it as decided by a test that was not run.
+Related literature for the switch: pre-test/shrinkage estimators and PPI++-type tuning weights; the paper should position the hybrid as an application of these and not as a new estimator.

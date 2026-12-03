@@ -1,0 +1,28 @@
+# Figures and tables (figtab-repo)
+
+Each item: file, the claim it carries (Outline rev 2 §3, claim C1–C8), the result files it reads (from `results/` of experiment-repo), and the script that draws it. Run from the repository root: `python3 -I figures/<script>.py` (about 10 s each; needs matplotlib, pandas, pypdf); `python3 -I tables/make_tables.py`. Nothing is computed here: scripts plot or typeset result files only. Figure text is 8 pt (nothing below 7 pt except sub/superscripts), drawn at the NeurIPS `\linewidth` (397.485 pt) so it must be included **without scaling** (`\includegraphics[width=\linewidth]`).
+
+| paper name | file | claim | reads | script |
+|---|---|---|---|---|
+| `fig_curves` | `figures/fig_curves.pdf` | C4 (C2, C5): error(k) on MTEB A, MTEB B, Open LLM v1; greedy+FA, random+FA, greedy+ridge, benchmark mean E0, empirical floor E_F, finite-history forecast, fitted lower bound | `curves.csv`, `reference.csv` | `fig_curves.py` |
+| `tab_kstar` | `tables/tab_kstar.tex` | C4: k*(0.8/0.9/0.95) with 95% CI, greedy and random x FA and ridge on the three matrices; NR = not reached on the grid (k <= 40) | `kstar.csv` | `tables/make_tables.py` |
+| `fig_forest` | `figures/fig_forest.pdf` | C1, C5: the 24 pre-declared paired comparisons (RMSE difference, 95% CI; filled = Holm p < 0.05) | `paired.csv` (family = primary) | `fig_forest.py` |
+| `fig_theory` | `figures/fig_theory.pdf` | C2, C3: (a) share of the 336 declared synthetic (cell, k) pairs, one cell with unequal psi, within 10% of each closed-form prediction (H5, criterion 0.90; lighter bars: the 252 equal-psi pairs); (b) median relative gap of the fitted-spectrum forecast on real matrices by split type (H1, threshold 0.20) | `synthetic_h5_summary.csv`, `h1.csv` | `fig_theory.py` |
+| `tab_theory` | `tables/tab_theory.tex` | C2, C3: theory checks (a)-(e) with declared tolerances and verdicts | `theory_*.csv`, `synthetic_h5_summary.csv`, `h1.csv`, `rank.csv` | `tables/make_tables.py` |
+| `fig_shift` | `figures/fig_shift.pdf` | C7 (C4): (a) coverage of nominal 90% intervals by split type, Gaussian vs conformal; (b) k chosen by each stopping rule vs the k needed (tolerance 25% above E_F) | `shift.csv`, `stopping.csv` | `fig_shift.py` |
+| `app_anatomy` | `figures/app_anatomy.pdf` | conditions of C4: spectra, participation ratio, observation pattern of MTEB B | `anatomy*.csv` | `app_anatomy.py` |
+| `app_ablation` | `tables/app_ablation.tex` | robustness of C5/C1: configurations, history size M, nonlinear imputers, adaptive selection | `robustness*.csv`, `ablation_*.csv` | `tables/make_tables.py` |
+| `app_cost` | `figures/app_cost.pdf` | cost-aware vs cost-ignorant greedy: error against total evaluation cost | `cost_curves.csv` (+ `curves.csv` for the test-set size) | `app_cost.py` |
+| `app_gap` | `figures/app_gap.pdf` | gap closed G(k) by split type, 0.8/0.9/0.95 levels | `gap_closed.csv` (+ `curves.csv`) | `app_gap.py` |
+| `app_rank` | `tables/app_rank.tex` | effective-rank estimators vs likelihood rank, share of histories failing the H1 rank clause | `rank.csv` | `tables/make_tables.py` |
+| `app_greedyopt` | `tables/app_greedyopt.tex` | greedy vs optimum, submodularity ratio and guarantee, stability of the greedy set | `theory_{A,OLL}_{greedy_opt,gamma,stability}.csv` | `tables/make_tables.py` |
+| `fig_synthetic` (extra) | `figures/fig_synthetic.pdf` | C2, C3 (H5): predicted vs measured RMSE on the synthetic grid, per prediction | `synthetic.csv`, `synthetic_h5_summary.csv` | `fig_synthetic.py` |
+| `fig_realforecast` (extra) | `figures/fig_realforecast.pdf` | C2, C3 (H1): fitted-model prediction vs measured error on real matrices; rank vs M | `reference.csv`, `rank.csv`, `curves.csv` | `fig_realforecast.py` |
+| `fig_selection` (extra) | `figures/fig_selection.pdf` | C5: greedy minus random (pooled, per task group), error vs evaluation cost | `paired.csv`, `cost_curves.csv` | `fig_selection.py` |
+| `tab_main` (extra) | `tables/tab_main.tex` | C1, C4, C5: RMSE (95% CI) at k = 2, 5, 12, k*(0.9), Spearman and pairwise accuracy at k=5 | `curves.csv`, `reference.csv`, `kstar.csv` | `tables/make_tables.py` |
+| `tab_methods` (extra) | `tables/tab_methods.tex` | methods grid, primary (P) vs exploratory (E) | `code/src/methods.py` of experiment-repo | `tables/make_tables.py` |
+
+`tables/primary_comparisons.csv` lists the 24 Holm-corrected contrasts of `fig_forest`.
+
+Conventions (state once in the text): RMSE in standardised units (history mean/sd per benchmark); bands and parentheses are 95% percentile bootstrap intervals over test models (experiment-repo); colour/marker per method is the same in every figure.
+Known gaps: MTEB B k-curves (`fig_curves`, `app_gap`, `app_cost`, B rows of `tab_main`) come from `curves_B_common.csv` / `cost_curves_B_common.csv` (`common.read` substitutes them for the B rows of `curves.csv` / `cost_curves.csv`): one fixed test set of 223 models with >= 40 candidate benchmarks (84 for the temporal split), so the B curves are like for like, but B at k = 2, 5, 12 in `tab_main` is on 223 models, whereas `fig_forest` (paired comparisons) uses all 333; B rows of `reference.csv`, `kstar.csv` and `gap_closed.csv` carry the corrected floor (`test_set` column); MTEB B family/group (5, 10 splits) and temporal cuts (3) and all temporal cuts are descriptive (shown with open markers in `fig_theory`/`fig_shift` when fewer than 20 splits or the rule stopped in <50%); `fig_shift`(b) omits cells where no k on the grid reaches the target (no needed k). Tables are tabular fragments: the caption and `\small` come from the paper float; `tab_theory`, `tab_main`, `app_ablation`, `app_rank` and `app_greedyopt` set `\footnotesize` themselves. Math sub/superscripts print at 5.6 pt (70% of 8 pt).

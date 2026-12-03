@@ -1,0 +1,43 @@
+\section{Problem and method}\label{sec:method}
+\paragraph{Setting.}
+A historical matrix $X\in\mathbb{R}^{M\times N}$ holds the scores of $M$ models on $N$ benchmarks, with missing cells (observed mask $\Omega$).
+A \emph{new model} arrives; its scores $x\in\mathbb{R}^N$ are unknown.
+The evaluator may run a set $S$ of $k\ll N$ benchmarks, chosen \emph{before} seeing the new model's scores (a fixed ``mini-benchmark''; \S\ref{sec:theory} shows that value-dependent adaptive choice cannot help in our model),
+and must then predict the scores $x_j$, $j\notin S$.
+A \emph{selector} maps the historical matrix to $S$; a \emph{predictor} maps the historical matrix and $x_S$ to $\hat x_{\bar S}$.
+All columns are centred and scaled with the training mean and standard deviation, so errors are in units of the benchmark's historical spread
+(sMSE; the sMSE of predicting each benchmark's historical mean is about 1 for in-distribution models).
+
+\paragraph{Factor model and predictor.}
+We model a model's score vector as $x=\mu+\Lambda z+\varepsilon$ with latent ``skills'' $z\sim\mathcal N(0,I_r)$, loadings $\Lambda\in\mathbb{R}^{N\times r}$ and benchmark-specific noise
+$\varepsilon\sim\mathcal N(0,\Psi)$, $\Psi=\mathrm{diag}(\psi_j)$ (factor analysis, FA). Parameters are fitted by EM on the incomplete matrix (Rubin \& Thayer 1982 extended to missing cells: the E-step uses only the observed cells of each row), with a small ridge on loadings, a floor $\psi_j\ge0.02$ and the rank $r$ chosen by 3-fold held-out-row likelihood inside the training set (candidates $1,2,3,4,6,8,12,16$ subject to the Ledermann bound).
+Given $x_S$ the posterior of $z$ is Gaussian,
+\begin{equation}\label{eq:post}
+z\mid x_S\sim\mathcal N\!\big(P_S\Lambda_S^\top\Psi_S^{-1}(x_S-\mu_S),\,P_S\big),\qquad P_S=\big(I+\Lambda_S^\top\Psi_S^{-1}\Lambda_S\big)^{-1},
+\end{equation}
+and the prediction is $\hat x_j=\mu_j+\lambda_j^\top \mathbb{E}[z\mid x_S]$ (\textsc{fa} predictor). If some benchmarks in $S$ are missing for a particular model, the posterior simply uses the observed ones.
+
+\paragraph{Selection by Bayesian A-optimal design.}
+Under the model, the expected squared error on benchmark $j\notin S$ is $\psi_j+\lambda_j^\top P_S\lambda_j$ (Prop.~\ref{prop:exact}).
+The expected total error over the unmeasured benchmarks is $J(S)=\sum_{j\notin S}\big(\psi_j+\lambda_j^\top P_S\lambda_j\big)$.
+\textsc{aopt} chooses $S$ greedily to minimise $J$ (a Bayesian A-optimal design for the latent skills weighted by loadings; Chaloner \& Verdinelli 1995).
+Adding $s$ to $S$ with $Q=\Lambda P_S\Lambda^\top$ gives the closed form
+\begin{equation}\label{eq:greedy}
+J(S\cup s)=\sum_{j\notin S\cup s}\Big(\psi_j+Q_{jj}-\frac{Q_{js}^2}{\psi_s+Q_{ss}}\Big),
+\end{equation}
+so one greedy step costs $O(N^2)$ after forming $Q$ ($O(N^2r)$), and $k$ steps $O(kN^2 r)$; fitting costs $O(T\,(MNr^2+Nr^3))$ for $T$ EM iterations.
+Note that \eqref{eq:greedy} contains the term of $s$ itself (a measured benchmark need not be predicted), so \textsc{aopt} favours benchmarks that are both informative and hard to predict;
+the matched-target protocol of \S\ref{sec:protocol} removes this advantage from the comparisons.
+
+\paragraph{Baselines.}
+\emph{Selectors:} \textsc{random} (30 draws per fold); \textsc{popular} (most frequently reported tasks; MTEB only); \textsc{corr} (largest mean $|$correlation$|$ with the others); \textsc{medoid} (k-medoids on $1-|\mathrm{corr}|$);
+\textsc{gvar} (greedy maximum conditional variance = pivoted Cholesky of the shrunk empirical covariance, the classical greedy column-subset rule; \citealt{boutsidis2009css});
+\textsc{mi} (mutual-information placement of \citealt{krause2008nearoptimal} under the FA covariance $\Lambda\Lambda^\top+\Psi$);
+\textsc{wrap} (greedy forward selection minimising the 3-fold inner-CV sMSE of the \textsc{fa} predictor on training rows: an empirical comparator); for $N\le10$ only \textsc{oracle} (best subset chosen \emph{on the test fold}; target-informed, an optimistic ceiling).
+\emph{Predictors:} \textsc{mean} (column mean); \textsc{offset} (mean plus the average standardised score on $S$: ``uniformly better by as much as on the benchmarks I ran''); \textsc{ppca} (FA with common noise);
+\textsc{full} (unstructured Gaussian conditional, pairwise-complete covariance shrunk to its diagonal with $\alpha\in\{0,.05,.1,.2,.4,.7\}$ chosen by 3-fold inner CV at random $S$ of size 10, eigenvalues clipped at $10^{-3}$); \textsc{knn} (average of the 10 historical models closest on $S$ in mean squared standardised difference over co-observed cells, weights $1/(d+0.05)$); \textsc{ols} (unshrunk Gaussian conditional, synthetic study only).
+\emph{Ceiling} \textsc{loo-all}: FA prediction of each held-out target cell from \emph{all} other observed cells of the model (target cells included).
+
+\paragraph{Applicability and cost.}
+Needed: a historical matrix reasonably dense on the candidate benchmarks and a new model from a population similar to the historical one (a linear-Gaussian low-rank structure is assumed; \S\ref{sec:conditions} tests its degradation).
+Cost: running $k$ benchmarks, one EM fit (seconds to minutes) and a greedy search (\N{bench_aopt_ms} ms for $k=40$, $N=\N{mteb_ntasks}$, versus \N{bench_wrap_s} s for \textsc{wrap}); a new model needs only an $r\times r$ solve.

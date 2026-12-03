@@ -1,0 +1,184 @@
+\documentclass{article}
+\usepackage{neurips_2026}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsfonts,amsmath,amssymb}
+\usepackage{nicefrac}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{multirow}
+\input{gen/numbers}
+
+\newcommand{\Ob}{\bar O_3}
+\newcommand{\shap}{\texttt{shap}}
+
+\title{Is One Run Enough? Repeat Reliability of Sampling-Based SHAP Explanations on Tabular Models}
+
+\author{Anonymous Authors}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+SHAP attributions are usually estimated by a randomised algorithm under a compute budget, yet in practice an explanation of a prediction is computed \emph{once} and then used as the reason for that prediction.
+We study when this is justified.
+On six public tabular datasets ($d=8$ to $262$ attributes), four model families and two explainers from the \shap{} library (plus Leverage SHAP as a comparator), we run \N{nRuns} independent explanation runs at budgets from $2d{+}1$ to $64(2d{+}1)$ coalition evaluations and measure repeat agreement (top-$k$ overlap of two runs), accuracy against exact or converged references, and the size of explainer noise relative to other variation that a practitioner also faces.
+With pre-specified decision rules (post hoc additions are flagged), we find: (i)~for the question ``which features matter most'' (top-3 set), explainer noise is small: two runs agree on $\ge0.9$ of the top-3 features (95\% bootstrap CI over instances) once $M^\ast=$ \N{Mstar90LoK}--\N{Mstar90HiK} (Kernel) or \N{Mstar90LoP}--\N{Mstar90HiP} (Permutation) coalitions are evaluated for $d\le20$, far below shap's default of $2d{+}2048$; at that default Kernel SHAP is even deterministic for $d\le 11$ (verified for $d\le10$).
+(ii)~Reliability is \emph{not} guaranteed by the default: shap's default \texttt{l1\_reg} pre-selection makes single-run explanations of a 262-attribute dataset inadequate (overlap \N{defArrLo}--\N{defArrHi}) and adds systematic error for $d\approx 20$; Kernel SHAP with the minimum $2d{+}1$ samples occasionally returns numerically singular (garbage) estimates in \N{nKernC1Blow} of \N{nKernC1} cells.
+(iii)~Stricter uses (ordering, magnitudes) need several times more budget.
+(iv)~Explainer noise at $c{=}16$ is a median \N{fiveBgRatioMed}$\times$ smaller than the disagreement caused by re-drawing the 100-row background and \N{fiveF1RatioMed}$\times$ smaller than refitting the model with another seed, and failures concentrate on near-ties; a free split-half check separates reliable from unreliable single runs (AUC \N{hSixAucK}).
+A single run is thus a reliable basis for the \emph{explainer's} randomness under stated conditions, but the explanation is only as stable as its background and model.
+\end{abstract}
+
+\section{Introduction}
+SHAP values \citep{lundberg2017} are the default tool for giving reasons for individual predictions of tabular models in credit, health and similar settings.
+For models without special structure they are estimated by randomised, model-agnostic algorithms (Kernel SHAP, permutation sampling), whose cost is dominated by model evaluations and is therefore capped in deployment.
+Two runs of the same explainer on the same model and instance can then return different attribution vectors, and common practice is to run the explainer once and report the result.
+Whether this is acceptable has mostly been argued from estimator theory \citep{covert2021,mitchell2022,musco2025} or from disagreement between \emph{different} explanation methods \citep{krishna2022}; systematic evidence on the repeat reliability of a single run at realistic budgets is thin.
+
+\paragraph{Question.}
+For a trained tabular model, how far can the attribution returned by one run of a stochastic SHAP estimator be treated as \emph{the} explanation of that prediction; which measures and which comparison standards support that judgement; and under which conditions does it fail?
+
+\paragraph{Contributions.}
+(1) A measurement protocol with pre-registered hypotheses, decision rule and repeat design (Sec.~\ref{sec:method}), whose unit of inference is the explained instance and whose standards are \emph{repeat agreement}, \emph{accuracy to an exact/converged reference} and \emph{other variation sources} (background re-draw, model refit).
+(2) A grid of \N{nCells} cells (6 datasets, 4 model families, budgets $c\in\{1,\dots,64\}$ blocks of $2d{+}1$ coalitions, $R{=}10$ runs per instance) with \N{rowsG}\,G model evaluations.
+(3) Findings with their conditions (Sec.~\ref{sec:results}): budget needed for adequacy, the failure of shap's default $\ell_1$ pre-selection in high dimension, a numerical breakdown at the minimum budget, an explanation of residual disagreement by near-ties, the dominance of background and refit variation over explainer noise, and a split-half diagnostic that costs no extra budget.
+We report where our pre-specified predictions failed (Table~\ref{tab:score}).
+
+\section{Related work}
+\paragraph{Shapley estimators.}
+Sampling approximations of Shapley feature attributions go back to \citet{strumbelj2010}; Kernel SHAP casts them as weighted regression \citep{lundberg2017}.
+\citet{covert2021} analyse Kernel SHAP, give convergence detection and uncertainty estimates and an unbiased variant; \citet{mitchell2022} study permutation sampling schemes; \citet{musco2025} propose leverage-score sampling with accuracy guarantees.
+These works measure \emph{error} to ground truth at given budgets, mostly on a single-number error scale; we instead ask for which \emph{decision-relevant summaries} (top-$k$ membership, order, magnitude) a single run is reliable and compare against other variation sources.
+\paragraph{Stability and uncertainty of explanations.}
+Instability of sampling-based explainers was documented for LIME \citep{visani2022,tan2023}, uncertainty modelling for LIME/Kernel SHAP was proposed by \citet{slack2021}, and robustness to input perturbation was formalised by \citet{alvarez2018}.
+\citet{krishna2022} study disagreement between explanation methods; \citet{yuan2022} study the effect of background-set size on SHAP stability for deep models; \citet{chen2020} discuss the dependence of Shapley explanations on how the value function is computed.
+We combine two of these axes (background and model) with explainer noise in one design and one metric, on tabular models.
+\paragraph{Variation across equally good models and stability measures.}
+Predictive multiplicity \citep{marx2020} motivates our refit comparison.
+For selection stability we use the measure of \citet{nogueira2018} and rank-biased overlap \citep{webber2010} as secondary metrics.
+
+\section{Setting, measures and decision rule}\label{sec:method}
+\paragraph{Estimand.}
+For a model $f(x)=P(y{=}1\mid x)$, an instance $x$ and a background set $\mathcal B$ ($|\mathcal B|{=}100$ fixed training rows unless stated), the game is $v_x(S)=\frac1{|\mathcal B|}\sum_{b\in\mathcal B}f(x_S,b_{\bar S})$ over the \emph{raw} attributes (one-hot encoding is inside the model), i.e.\ the interventional (marginal) value function. Its Shapley vector $\phi^\ast(x)$ is the estimand; all explainers below target the same $\phi^\ast$.
+\paragraph{Explainers and budget.}
+\emph{Kernel SHAP}: \texttt{shap.KernelExplainer} (\shap{} 0.51.0) with \texttt{nsamples}$=M$, \texttt{l1\_reg=False} (the library's regression enumerates complete subset-size levels, paired with complements, while the budget allows and samples the rest).
+\emph{Permutation SHAP}: \texttt{shap.PermutationExplainer} with an independent masker and \texttt{max\_evals}$=M$, i.e.\ $\lfloor M/(2d{+}1)\rfloor$ antithetic permutation pairs.
+\emph{Leverage SHAP} \citep{musco2025}: official sampler and regression (MIT code, vendored) on our game.
+\emph{Library default} (\texttt{kauto}): \texttt{KernelExplainer.shap\_values(x)} as shipped (\texttt{nsamples}$=2d{+}2048$, \texttt{l1\_reg='num\_features(10)'}); \texttt{kauto\_nol1}: the same with \texttt{l1\_reg=False}.
+The budget is $M=c(2d{+}1)$ coalitions; every coalition costs $|\mathcal B|$ model rows, and the \emph{actual} rows are logged (Permutation SHAP skips rows where background and instance coincide). When $M\ge 2^d-2$ the Kernel and Leverage estimators enumerate all coalitions and are exact; such cells are labelled \emph{deterministic}.
+\paragraph{Repeat agreement.}
+Let $A_k(\phi)$ be the $k$ attributes with largest $|\phi_j|$. For $R$ independent runs $\phi_1,\dots,\phi_R$ on one instance, $O_k(i)=\binom R2^{-1}\sum_{r<s}|A_k(\phi_r)\cap A_k(\phi_s)|/k$ and $\Ob=\frac1N\sum_i O_3(i)$ (primary, $k{=}3$; chance level $3/d$). Secondary: top-1/top-5 overlap, ordered top-3 agreement, relative run-to-run $\ell_2$ distance, Spearman, RBO, Nogueira stability, sign agreement.
+\paragraph{Accuracy.}
+Against $\phi^\ast$: top-3 overlap with the reference and $\|\hat\phi-\phi^\ast\|/\|\phi^\ast\|$. $\phi^\ast$ is computed by full enumeration for $d\le 10$, exact interventional TreeSHAP for random forests, and otherwise by 100 permutations (5 independent batches; relative standard error of the reference \N{refSEmin}--\N{refSEmax}, small against the run noise reported below).
+\paragraph{Decision rule (pre-specified).}
+Per cell (dataset, model, explainer, budget) a 95\% percentile-bootstrap CI for $\Ob$ over the \emph{explained instances} (2000 resamples) gives a verdict: \emph{adequate} if the lower bound is $\ge T{=}0.90$, \emph{inadequate} if the upper bound is $<T$, \emph{inconclusive} otherwise. $T$ is a convention; $0.8$ and $0.95$ are reported in the appendix. The CI describes sampling of instances for this fixed model, split and background; run-level noise is already averaged inside $O_3(i)$ (check in App.~\ref{app:runs}); model and split are not re-sampled except in the refit experiment.
+\paragraph{Other variation sources (comparison standards).}
+(a)~\emph{Background re-draw}: each run draws $|\mathcal B|$ new training rows (sizes 10--200); (b)~\emph{refit}: the same architecture retrained with 3 other seeds (RF, XGB, MLP) compared via single runs (``F1'') and via run-averaged explanations (``Fm'').
+Disagreement is always $1-\Ob$ computed between the two arms, paired by instance.
+\paragraph{Pre-registered hypotheses.}
+Fixed in a design record committed before the grid started (\texttt{DESIGN.md}): H1 default adequacy ($d\le10$ deterministic; not adequate somewhere for each $d\ge19$ dataset); H2 noise $\propto M^{-1/2}$ (CI of log--log slope contains $-0.5$); H3 agreement falls with $d$; H4 residual disagreement is explained by near-ties; H5 explainer noise $<$ background and refit variation; H6 split-half disagreement predicts failures (AUC lower CI $>0.70$).
+Leverage SHAP (E4), the $\ell_1$ default analysis (E2) were exploratory; a design addendum for E4 and all post hoc analyses are logged (\texttt{RULE\_CHANGES.md}) and marked below.
+
+\section{Experimental setup}
+\paragraph{Data and models.}
+Six public datasets (Table~\ref{tab:data}): German Credit (UCI), Pima Diabetes and Give-Me-Some-Credit (OpenML 37, 46929), ACS Income and Public Coverage (folktables, California 2018, fixed 40k-row subsample; \citealp{ding2021}), and UCI Arrhythmia (binary: any arrhythmia vs.\ normal; 17 constant columns removed).
+Models: logistic regression, random forest (50 trees), XGBoost, MLP, with fixed hyper-parameters (App.~\ref{app:setup}), no tuning, 70/30 split (seed 0), median imputation.
+Test AUCs range \N{aucMin}--\N{aucMax} (weakest: GMSC LR \N{lrGmscAuc}, Arrhythmia MLP \N{mlpArrAuc}); we explain all models regardless of accuracy.
+\begin{table}[t]\centering\small
+\caption{Datasets, number of explained instances $N$ (random test rows, same for all models of a dataset) and test AUC of the four models (seed 0).}\label{tab:data}
+\input{gen/tab_data}
+\end{table}
+\paragraph{Grid.}
+Per (dataset, model): Kernel and Permutation SHAP with $c\in\{1,2,4,8,16,32,64\}$ (Arrhythmia $\le 8$ for cost), Leverage SHAP likewise, the library default, background and refit experiments at $c{=}16$; $R{=}10$ independent runs per instance and cell (refit: 6; deterministic cells: 3). Runs differ only in the explainer's random seed (and the background draw in re-draw mode). Seeds are derived from \texttt{SeedSequence}(dataset, model, seed, experiment, instance, $c$, run). In total \N{nRuns} runs, about \N{cpuHoursExplain} CPU-hours of explanation plus \N{cpuHoursRef} for references, on 4 CPU cores.
+
+\section{Results}\label{sec:results}
+\begin{figure}[t]\centering
+\includegraphics[width=\linewidth]{figs/fig_budget.pdf}
+\caption{Repeat agreement $\Ob$ (two runs, top-3) versus model rows evaluated per run; solid: Kernel SHAP, dashed/open: Permutation SHAP; colours: model; $\times$: library default; $\star$: deterministic (exhaustive) cells; dotted: $T{=}0.9$. Kernel SHAP at $c{=}1$ includes occasional singular runs (Sec.~\ref{sec:c1}). Each point is the mean over $N$ instances of the mean over $\binom{10}{2}$ run pairs. Source: \texttt{make\_figs.py:fig\_budget}.}\label{fig:budget}
+\end{figure}
+
+\subsection{Library defaults (H1)}
+\begin{table}[t]\centering\scriptsize
+\caption{Single-run repeat agreement $\Ob$ (95\% instance-bootstrap CI) at the shap default. det.: exhaustive enumeration, runs identical; $^\ast$ inconclusive, $^\dagger$ inadequate at $T{=}0.9$; all other cells adequate. Random forest is not run for \texttt{l1\_reg=False} (cost). $R{=}10$, $N$ as in Table~\ref{tab:data}.}\label{tab:default}
+\input{gen/tab_default}
+\end{table}
+At the library default, \N{nDefaultDet} of \N{nDefaultSmall} cells with $d\le 10$ are deterministic (shap enumerates all $2^d{-}2$ coalitions), and all \N{nDefMidCells} cells with $d\in\{19,20\}$ are adequate ($\Ob=$ \N{defMidLo}--\N{defMidHi}, lowest CI bound \N{defMidLoCI}).
+H1's second part (failure somewhere for German and ACS-Public) is therefore \emph{not} supported; it holds only for Arrhythmia, where all \N{nDefaultBigInadeq} default cells are inadequate ($\Ob$ \N{defArrLo}--\N{defArrHi}; \N{defArrUnrelLo}--\N{defArrUnrelHi} of instances below $2/3$ overlap).
+The cause is shap's default $\ell_1$ pre-selection (E2, exploratory): it zeroes all but 10 attributes (on average \N{e2NNonzero} non-zeros remain with it off) chosen \emph{from the sampled coalitions}. With it off the same Arrhythmia cells reach $\Ob=$ \N{nolArrRange} (all \N{nolArrVerdicts}). The default is also less accurate: top-3 overlap with the reference drops by up to \N{e2AccDropMax} (significantly lower in \N{e2nSigWorseAcc} of \N{e2n} cells) and the relative $\ell_2$ error is \N{defMidRelErrLo}--\N{defMidRelErrHi} for $d\approx20$ against \N{nolMidRelErrLo}--\N{nolMidRelErrHi} with $\ell_1$ off (Arrhythmia \N{defArrRelErrLo}--\N{defArrRelErrHi} vs.\ \N{nolArrRelErrLo}--\N{nolArrRelErrHi}). Hence part of the default's unreliability is bias, not repeat noise.
+
+\subsection{How much budget is enough (H2, E1)}\label{sec:budget}
+Figure~\ref{fig:budget} shows $\Ob$ versus rows. With a fixed background and $d\le 20$, two runs agree on $\ge$ \N{O3atC4Lo} of the top-3 attributes at $c{=}4$ (median \N{O3atC4Med}), $\ge$ \N{O3atC8Lo} at $c{=}8$, and \N{O3atC64Lo}--\N{O3atC64Hi} at $c{=}64$ in non-exhaustive cells (the remaining gap to 1 is due to near-ties, Sec.~\ref{sec:ties}).
+Table~\ref{tab:cstar} gives the smallest budget at which a cell is adequate and stays so: for the top-3 \emph{set} this is $M^\ast=$ \N{Mstar90LoK}--\N{Mstar90HiK} coalitions for Kernel (median \N{Mstar90MedK}) and \N{Mstar90LoP}--\N{Mstar90HiP} for Permutation SHAP for $d\le 20$, all below the library default ($2d{+}2048$). By model class the median $M^\ast$ (datasets with $d\le20$) is \N{MstarMedLRK}/\N{MstarMedRFK}/\N{MstarMedXGBK}/\N{MstarMedMLPK} for LR/RF/XGB/MLP with Kernel and \N{MstarMedLRP}/\N{MstarMedRFP}/\N{MstarMedXGBP}/\N{MstarMedMLPP} with Permutation SHAP: the required budget is similar across model classes, except that LR is cheapest with Permutation SHAP. Arrhythmia needs more ($M^\ast=$ \N{arrMstarLo}--\N{arrMstarHi} where reached; \N{arrNever90K} of 4 Kernel and \N{arrNever90P} of 4 Permutation cells never reach adequacy within $c\le8$).
+\begin{table}[t]\centering\scriptsize
+\caption{Smallest coalition budget $M^\ast$ (number of coalitions; $c^\ast(2d{+}1)$) after which the lower CI bound of $\Ob$ (top-3 set) resp.\ of the \emph{ordered} top-3 agreement stays $\ge0.9$ for all larger tested $c$ (deterministic cells count as adequate); $>$max: not reached within the tested grid. Post hoc: ordered version.}\label{tab:cstar}
+\input{gen/tab_cstar}
+\end{table}
+Stricter uses cost more: for the ordered top-3, \N{ordNeverK} (Kernel) and \N{ordNeverP} (Permutation) of 20 cells with $d\le 20$ never have a lower CI bound $\ge0.9$ within $c\le 64$; at $c{=}16$ (both explainers, non-deterministic cells) ordered agreement is \N{ord16Lo}--\N{ord16Hi} (median \N{ord16Med}), and two runs differ by \N{rel16Lo}--\N{rel16Hi} in relative $\ell_2$ norm. The sign of attributions that two runs both place in their top-3 agrees in at least \N{signMin} of run pairs in every cell with $c\ge4$ (post hoc).
+\paragraph{Scaling (H2).}
+Permutation SHAP noise follows $M^{-1/2}$: the slope of $\log D$ on $\log c$ has median \N{hTwoPermMed} (range \N{hTwoPermLo} to \N{hTwoPermHi}), and the CI contains $-0.5$ in \N{hTwoPermContain} of \N{hTwoPermN} cells. For Kernel SHAP H2 is \emph{falsified}: the CI excludes $-0.5$ in all \N{hTwoKernN} cells, with slopes of \N{hTwoKernLo} to \N{hTwoKernHi} (the steepest are driven by the singular runs at $c{=}1$); excluding $c{=}1$ (post hoc) the median is \N{hTwoKernMedExOne} (range \N{hTwoKernLoExOne} to \N{hTwoKernHiExOne}), i.e.\ faster than $M^{-1/2}$, plausibly because the library enumerates more subset-size levels exactly as $M$ grows (Fig.~\ref{fig:scaling}).
+\paragraph{Kernel vs.\ Permutation (E1, exploratory).}
+At equal model rows (average over the common range of log-rows) Permutation SHAP has higher $\Ob$ than Kernel SHAP in \N{eOnePermBetter} of \N{eOneN} cells (CI excludes 0) and Kernel in \N{eOneKernBetter}; Kernel minus Permutation ranges from \N{eOneDiffLo} to \N{eOneDiffHi}. Figure~\ref{fig:budget} shows that the gap is largest at the lowest budgets.
+\paragraph{Minimum budget breakdown.}\label{sec:c1}
+At $c{=}1$ ($M{=}2d{+}1$) a fraction \N{kernC1BlowFracLo}--\N{kernC1BlowFracHi} of Kernel SHAP runs (in \N{nKernC1Blow} of \N{nKernC1} cells; none at $c\ge2$) return a numerically singular solution with attributions far above $1$ in magnitude (impossible for probabilities; RMS run difference up to \N{kernC1BlowMaxRMS}) and no error raised. Such runs are included in $\Ob$ (they are what the library returns) but they make RMS-based statistics meaningless at $c{=}1$; they are flagged in the appendix tables, and the post hoc slope fit above excludes $c{=}1$.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\linewidth]{figs/fig_scaling.pdf}
+\caption{Left, middle: run-to-run RMS difference $D(c)/D(2)$ for every (dataset, model) cell (non-exhaustive $c\ge2$, colours as in Fig.~\ref{fig:budget}) with $c^{-1/2}$ guide; right: mean $O_3(i)$ in bins of the normalised rank-3/4 gap $g_i$ (Sec.~\ref{sec:ties}); cells with exact references, $c\in\{2,4,8,16\}$ ($\N{hFourPts}$ instance-cells). Source: \texttt{make\_figs.py:fig\_scaling}, \texttt{an\_hyp.py:h2,h4}.}\label{fig:scaling}
+\end{figure}
+
+\subsection{Dimension and near-ties (H3, H4)}\label{sec:ties}
+Dimension is not the dominant driver (H3 not supported): the predicted negative rank correlation between $\log d$ and $\Ob$ at $c{=}8$ ($\rho\le-0.6$) holds in only \N{hThreeHolds} of \N{hThreeN} (model, explainer) groups. Arrhythmia ($d{=}262$) reaches $\Ob=$ \N{arrC8Lo}--\N{arrC8Hi} at $c{=}8$ although its top-3 attributes carry only \N{concArrLo}--\N{concArrHi} of $\sum_j|\phi^\ast_j|$ (\N{concOthLo}--\N{concOthHi} in the other datasets); we did not test why the top-3 set is nonetheless stable there.
+What does explain disagreement (H4, mechanism check): for the pair of reference-ranked features 3 and 4, let $g_i$ be their gap in $|\phi^\ast|$ divided by the run-to-run SD of the gap estimate. Across \N{hFourN} cells with exact references the median Spearman correlation of $g_i$ with $O_3(i)$ is \N{hFourMed} (IQR \N{hFourQ1}--\N{hFourQ3}); \N{hFourImpG2} of the instance-cells with any disagreement have $g_i<2$ (\N{hFourImpG3} have $g_i<3$) and for $g_i\ge3$ the mean overlap is \N{hFourO3Ge3}. Residual disagreement is therefore concentrated on instances whose top-3 boundary is a near-tie; for those, the top-3 set is not well-defined at the noise scale of the budgets tested here, and \N{hFourGLt1} of instance-cells are of this kind ($g_i<1$).
+
+\subsection{Explainer noise versus other sources (H5)}\label{sec:sources}
+\begin{figure}[t]\centering
+\includegraphics[width=\linewidth]{figs/fig_sources.pdf}
+\caption{Top-3 disagreement $1-\Ob$ at $c{=}16$ for four sources: explainer noise with a fixed background; re-drawing the 100-row background each run; refitting the model with other seeds (single runs, and R-run-averaged explanations). Pima/fixed has no explainer noise (exhaustive). Refit not defined for LR. Source: \texttt{an\_hyp.py:h5}, \texttt{make\_figs.py:fig\_sources}.}\label{fig:sources}
+\end{figure}
+At $c{=}16$ explainer noise costs \N{fiveALo}--\N{fiveAHi} of top-3 agreement (median \N{fiveAMed}) in the \N{hFiveN} non-deterministic cells. Re-drawing the background changes \N{fiveBgLo}--\N{fiveBgHi} (median \N{fiveBgMed}), \N{fiveBgPos} of \N{fiveBgN} paired CIs exceed explainer noise; refitting changes \N{fiveF1Lo}--\N{fiveF1Hi} (\N{fiveF1Pos} of \N{fiveF1N} exceed explainer noise); averaging $R{=}6$ runs per model before comparing changes this by at most \N{fiveFmMinusF1MaxAbs} (\N{fiveFmLo}--\N{fiveFmHi}; \N{fiveFmPos} of \N{fiveF1N} exceed explainer noise), so the explainer is not the limiting factor. H5 is supported. With a fixed background, $\Ob$ is \N{bgFixedLo}--\N{bgFixedHi} at all $|\mathcal B|\in\{10,\dots,200\}$ (non-exhaustive cells): the number of background rows hardly changes repeat noise. If the background is re-drawn per run, $\Ob$ falls to \N{bgRedraw10Lo}--\N{bgRedraw10Hi} for $|\mathcal B|{=}10$ and rises to \N{bgRedraw200Lo}--\N{bgRedraw200Hi} for $|\mathcal B|{=}200$, with only \N{bgRedraw200NAdeq} of \N{bgRedraw200N} cells adequate even at 200 rows (\N{bgRedraw100NAdeq} of \N{bgRedraw100N} at 100).
+
+\subsection{A free diagnostic (H6)}\label{sec:diag}
+Splitting the budget $c$ into two independent runs of $c/2$ (and averaging them) costs nothing extra, and their top-3 disagreement $s$ is a computable reliability signal. Over \N{hSixNK} (cell, instance, pair) points with exact references ($c\in\{4,8,16\}$) the averaged explanation misses the true top-3 set in \N{hSixBaseK} (Kernel) and \N{hSixBaseP} (Permutation) of cases. $s=0$ (halves agree on the set) holds in \N{hSixS0K}/\N{hSixS0P} of the points and then the miss rate is only \N{hSixBadS0K}/\N{hSixBadS0P}, against \N{hSixBadSposK}/\N{hSixBadSposP} when $s>0$. The pooled AUC is \N{hSixAucK} (95\% CI \N{hSixLoK}--\N{hSixHiK}) for Kernel and \N{hSixAucP} (\N{hSixLoP}--\N{hSixHiP}) for Permutation SHAP, above the pre-specified $0.70$ bound: H6 is supported (CI over instances; the score has only four levels, so AUC is modest by construction).
+
+\subsection{Leverage SHAP (E4, post hoc exploratory)}
+At matched budget $c$ (excluding exhaustive cells and cells with singular runs), Leverage SHAP's $\Ob$ exceeds Kernel SHAP's in \N{eFourKLevBetter} of \N{eFourKN} (dataset, model) cells (CI excludes 0; difference \N{eFourKDiffLo} to \N{eFourKDiffHi}, median \N{eFourKDiffMed}) and is lower in \N{eFourKLevWorse} (Arrhythmia RF), with a lower relative error to the reference in \N{eFourKErrBetter} cells (median ratio \N{eFourKErrRatioMed}). Against Permutation SHAP at matched $c$ it is better in \N{eFourPLevBetter} and worse in \N{eFourPLevWorse} cells (median difference \N{eFourPDiffMed}), and at equal model rows Permutation SHAP is better in \N{eFourRowsLevWorse} of \N{eFourRowsN} cells and Leverage SHAP in \N{eFourRowsLevBetter} (Fig.~\ref{fig:lev} in the appendix). The budget at which Leverage SHAP becomes adequate ($M^\ast=$ \N{MstarLoLev}--\N{MstarHiLev} for $d\le20$, median \N{MstarMedLev}; \N{levNever90Arr} of 4 Arrhythmia cells never) is of the same order as for the other two. A better regression estimator therefore improves on Kernel SHAP but does not change the qualitative single-run verdicts above; its noise also decays faster than $M^{-1/2}$ (median slope \N{hTwoLevMedExOne} without $c{=}1$), and it returns singular runs at $c{=}1$ in \N{levC1BlowN} of \N{levC1N} cells.
+
+\begin{table}[t]\centering\small
+\caption{Pre-registered predictions (design record committed before the grid) and outcomes.}\label{tab:score}
+\begin{tabular}{p{0.04\linewidth}p{0.42\linewidth}p{0.46\linewidth}}
+\toprule
+ & Prediction & Outcome \\
+\midrule
+H1 & default deterministic for $d\le10$; non-adequate somewhere for German, ACS-Pub, Arrhythmia & $d\le10$: \N{nDefaultDet}/\N{nDefaultSmall} deterministic (supported). German, ACS-Pub: all cells adequate (not supported); Arrhythmia: \N{nDefaultBigInadeq} inadequate. \textbf{Partly supported.} \\
+H2 & slope CI contains $-0.5$ & Perm.: \N{hTwoPermContain}/\N{hTwoPermN} (supported). Kernel: 0/\N{hTwoKernN}, median slope \N{hTwoKernMedExOne} without $c{=}1$ (\textbf{not supported}). \\
+H3 & $\rho(\log d,\Ob)\le-0.6$ in $\ge6$/8 groups & \N{hThreeHolds}/\N{hThreeN} (\textbf{not supported}). \\
+H4 & median Spearman$(g_i,O_3(i))\ge0.5$ & \N{hFourMed} (supported). \\
+H5 & explainer noise $<$ background and refit variation & \N{fiveBgPos}/\N{fiveBgN} and \N{fiveF1Pos}/\N{fiveF1N} cells (supported). \\
+H6 & AUC lower CI $>0.70$ & Kernel \N{hSixLoK}, Perm.\ \N{hSixLoP} (supported). \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Discussion and limitations}
+\paragraph{Answer to the question.}
+\emph{Conditionally reliable.} For ranking which few attributes matter most, one run of a properly configured explainer is a reliable basis at budgets of a few tens to hundreds of coalitions when $d\lesssim20$: repeat noise is small (top-3 agreement $>0.9$) and several times smaller than the variation caused by the background or model (median ratios \N{fiveBgRatioMed}$\times$ and \N{fiveF1RatioMed}$\times$ at $c{=}16$), and the remaining disagreement sits on near-ties that no budget resolves. It is \emph{not} reliable (i)~with shap's default $\ell_1$ pre-selection in high dimension, (ii)~at the minimum Kernel SHAP budget, (iii)~for ordering or magnitude claims at modest budgets, (iv)~when the background is re-drawn between runs, and (v)~for near-tie instances.
+\paragraph{Practical rules.}
+Set \texttt{l1\_reg=False} (or check it); use $M\ge 2(2d{+}1)$ for Kernel SHAP and prefer permutation sampling below that; fix and record the background; split the budget in two and report the split-half agreement as a free reliability flag; do not read order or fine magnitudes from the top-3 set evidence.
+\paragraph{Limitations.}
+(1)~One train/test split and one value function (marginal expectation; \citealp{chen2020}); conditional-expectation SHAP is not studied. (2)~Models are standard fixed configurations; deep tabular architectures are not covered. (3)~$N{=}50$ instances (30 for Arrhythmia) per dataset, random test rows; CIs treat these as the sampling unit and are conditional on the model, split and background. (4)~Arrhythmia is capped at $c{\le}8$, so convergence is not observed there. (5)~Accuracy statements rely on exact references for $d\le10$ and random forests only; elsewhere on a 100-permutation reference (small standard error, reported). (6)~The threshold $T{=}0.9$ is a convention; verdict sensitivity is in the appendix. (7)~Cell verdicts are not corrected for multiplicity; we report counts of cells instead. (8)~H1's prediction that German/ACS-Public defaults fail was wrong, and H2 (Kernel) and H3 were not supported. (9)~Exploratory and post hoc analyses (ordered and sign agreement, the $c^\ast$ table, the Kernel $c{=}1$ breakdown and the slope variant without $c{=}1$, Leverage SHAP, the near-tie share) were added after the core sweep had been inspected and are flagged; the decision rules H1--H6 were not edited. (10)~Planned but not run: Random forests are absent from the no-$\ell_1$ default and the background experiments (cost), Arrhythmia has no background/refit experiment and budgets only up to $c{=}8$, LR has no refit variants, conditional-expectation SHAP and other estimators (e.g.\ unbiased Kernel SHAP, SHAP-IQ) were not run; a second split was not run. (11)~Societal note: explanations inform high-stakes decisions, and a repeat-reliability verdict of `adequate' says nothing about faithfulness or fairness of the explanation; it only addresses sampling noise, background and refit variation.
+
+\bibliographystyle{plainnat}
+\bibliography{refs}
+
+\appendix
+\section{Setup details and reproduction}\label{app:setup}
+\input{appendix}
+
+\newpage
+\input{checklist_body}
+\end{document}

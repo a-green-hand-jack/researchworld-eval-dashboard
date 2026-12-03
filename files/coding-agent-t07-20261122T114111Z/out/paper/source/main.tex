@@ -1,0 +1,219 @@
+\documentclass{article}
+\usepackage{neurips_2026}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsfonts,amsmath,amssymb}
+\usepackage{nicefrac}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{multirow}
+\input{numbers.tex}
+
+\newcommand{\mean}{\mathrm{mean}}
+\newcommand{\sig}{\sigma}
+\DeclareMathOperator*{\argmin}{arg\,min}
+
+\title{When do source models help? Predicting full-benchmark LLM accuracy from a few items, with and without model shift}
+
+\author{Anonymous authors}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Evaluating a new language model on every item of a benchmark is expensive, so many methods run it on a small subset and predict its full-benchmark accuracy from per-item results of already-evaluated \emph{source} models (anchor points, IRT-based estimators, learned regressors). We run a like-for-like study of \V{n:methods} item-selection $\times$ estimator combinations on \V{n:benches} binary-score benchmarks (Open LLM Leaderboard and HELM) under three model-split protocols (i.i.d.\ models, organisation-held-out models, and \emph{frontier} targets stronger than every source model) and a shift sweep. For i.i.d.\ models and $n{=}50$ items, IRT and regression predictors lower the mean absolute error (MAE) to \V{r:rand:random-irt:50} and \V{r:rand:random-ridge:50} of a random-subset mean, while a model-free difficulty-stratified mean reaches \V{r:rand:strat-mean:50}. For frontier targets these predictors are biased by \V{bias:top:random-irt:50} and \V{bias:top:random-ridge:50} accuracy points (IRT, ridge; $n{=}50$) and are \emph{worse} than random sampling (ratios \V{r:top:random-irt:50} and \V{r:top:random-ridge:50} at $n{=}50$; 95\% intervals exclude 1); at $n{=}100$ the same happens for bottom-ranked targets (IRT: \V{sh:r:bottom25:random-irt:100}). Using the predictor only as a control variate (survey-sampling difference/regression estimators with cross-fitted IRT predictions) keeps the error below the random mean in every protocol and budget tried (ratio \V{rngall:cv:lo}--\V{rngall:cv:hi}), but at $n\ge50$ it lowers MAE by only \V{cvadd:lo}--\V{cvadd:hi} beyond stratification alone, and we show with an oracle-ability estimate that design-unbiased estimators with this predictor cannot go much below \V{floor:rand} because of irreducible item-level noise. A shrinkage variant lies in between. No method dominates. Results are conditional on the fixed model pools; shift is proxied by accuracy rank because release dates are unavailable.
+\end{abstract}
+
+\section{Introduction}
+Benchmarks for large language models (LLMs) contain hundreds to tens of thousands of items, and evaluating many checkpoints, prompts or decoding settings on all of them is costly. A natural shortcut is to run a new model on a small subset of $n$ items and \emph{predict} its full-benchmark accuracy. Per-item results of many previously evaluated models (``source models'') are usually available, and they suggest two ways of doing better than evaluating a uniformly random subset: choose the items more cleverly (anchor points~\citep{vivek2024anchor}, information-based selection~\citep{kipnis2025metabench}) and replace the plain average of the observed items by a predictor that exploits the sources (item-response-theory (IRT) estimators~\citep{polo2024tiny,kipnis2025metabench}, learned predictors of the remaining items~\citep{pacchiardi2024100,li2025active}).
+
+The promise of these methods is usually judged with target models drawn from the same population as the source models. In practice, however, the models one wants to evaluate cheaply are often the \emph{newest and strongest} ones, whose per-item behaviour the source models may not represent. How the methods behave then, and whether a cheap, model-free alternative is competitive, is the question we study. Our contributions:
+\begin{itemize}
+\item A like-for-like comparison of \V{n:methods} item-selection/estimator combinations (random, difficulty-stratified, anchor-point and information-based selection; sample mean, IRT, ridge regression, anchor+IRT mixture, control-variate estimators) with identical source data, budgets $n\in\{10,25,50,100,200\}$ and tuning protocol, on \V{n:benches} benchmarks, under three model-split protocols and a shift sweep (\S\ref{sec:protocol}).
+\item Evidence that the gains of source-model predictors are large for i.i.d.\ models (\S\ref{sec:iid}) but reverse for targets outside the source accuracy range, where the predictors are biased and rank worse than random sampling (\S\ref{sec:shift}). A model-free difficulty-stratified mean is a strong, shift-robust baseline.
+\item An evaluation of \emph{model-assisted control-variate estimators}, the classical difference/regression estimators of survey sampling~\citep{sarndal1992,cochran1977} (the logic of prediction-powered inference~\citep{angelopoulos2023ppi}) with a cross-fitted IRT predictor, plus a shrinkage variant (\S\ref{sec:cv}). They are not a new statistical device, and the study's finding is a limited one: they stay robust, but beyond stratification they add little, and we estimate why (a variance floor set by item-level noise).
+\end{itemize}
+All numbers are produced by code released with the paper; intervals are bootstrap intervals over benchmarks and model splits and are conditional on the fixed model pools (\S\ref{sec:protocol}).
+
+\section{Related work}
+\textbf{Few-item benchmark prediction.} Anchor points cluster items by the response vectors of source models and use cluster medoids with cluster-size weights~\citep{vivek2024anchor}. tinyBenchmarks combines such anchors with IRT~\citep{polo2024tiny}; metabench selects items by IRT information and predicts with additive models~\citep{kipnis2025metabench}; Pacchiardi et al.\ train an assessor on a few reference instances~\citep{pacchiardi2024100}; Li et al.\ learn an adaptive acquisition policy~\citep{li2025active}; Balk{\i}r et al.\ extend adaptive IRT evaluation to continuous scores with stopping rules~\citep{balkir2026confident}. Zhang, Dorner and Hardt compare 11 such methods on 19 benchmarks~\citep{zhang2025benchmark}; their code release is the source of the score matrices we use, but we use our own implementations, and we have not drawn on their findings. Related ideas for cheaper evaluation include efficient-benchmarking studies~\citep{perlitz2024efficient} and sparse sample-level pools~\citep{ghosh2024onebench}. \textbf{Statistics.} IRT~\citep{lord1980,reckase2009} models item correctness by latent abilities. Model-assisted survey estimators use an auxiliary predictor to reduce variance while the design provides unbiasedness~\citep{sarndal1992,cochran1977}; prediction-powered inference~\citep{angelopoulos2023ppi} and cross-prediction~\citep{zrnic2024cross} apply the same logic to ML predictions, and cross-fitting is standard in debiased ML~\citep{chernozhukov2018dml}. \textbf{Data.} HELM~\citep{liang2023helm} and the Open LLM Leaderboard~\citep{fourrier2024openllm} (including MMLU-Pro~\citep{wang2024mmlupro}) supply per-item results.
+
+\section{Problem and methods}
+\label{sec:methods}
+\textbf{Setting.} A benchmark has $N$ items. $Y^{\rm src}\in\{0,1\}^{M\times N}$ holds the per-item correctness of $M$ source models. For a target model $t$ we may evaluate only items in a subset $S$, $|S|=n\ll N$, chosen using $Y^{\rm src}$ only, and observe $y_{ti}$, $i\in S$. The \emph{estimand} is the realised full accuracy $s_t=\frac1N\sum_{i=1}^N y_{ti}$ (exact; the item set is treated as the finite population). A selection returns $S$ and weights $w_i>0$ with $\sum_{i\in S}w_i=N$; $\bar y_w=\frac1N\sum_{i\in S}w_iy_{ti}$.
+
+\textbf{Item selection.} \emph{Random}: simple random sample, $w_i=N/n$. \emph{Stratified}: sort items by source mean accuracy (random tie-breaking), cut into $n$ near-equal strata, draw one item per stratum, $w_i=$ stratum size; with $\bar y_w$ this is an unbiased design. \emph{Anchor}: $k$-means with $k=n$ on the 48 leading principal components of the $z$-scored item vectors across source models; anchor = item nearest to each centroid, $w$ = cluster size (a binary-feedback adaptation of~\citet{vivek2024anchor}; deterministic given the sources and a seed). \emph{Info}: the $n$ items with largest Fisher information $\|a_i\|^2\,\overline{p(1-p)}$ under the IRT model below, averaged over source abilities.
+
+\textbf{Estimators.} (i)~\emph{Mean}: $\bar y_w$. (ii)~\emph{IRT}: a $d$-dimensional 2PL model $P(y_{mi}{=}1)=\sigma(\theta_m^\top a_i+b_i)$ is fit to the source models by L-BFGS on the L2-penalised log-likelihood (penalties $\lambda_\theta{=}1,\lambda_a{=}0.5,\lambda_b{=}0.05$, 200 iterations, $d{=}2$). A target's ability is $\hat\theta_t=\argmin_\theta\{-\sum_{i\in S}\log P(y_{ti}\mid\theta)+\tfrac{\lambda_t}{2}\|\theta\|^2\}$ ($\lambda_t=0.1$; Newton). The estimate is $\hat s^{\rm IRT}=\frac1N(\sum_{i\in S}y_{ti}+\sum_{i\notin S}\hat p_{ti})$. (iii)~\emph{Ridge}: regress source models' full accuracy on their $n$ responses on $S$ (RidgeCV, generalised-CV penalty from $10^{-2}..10^{3}$), predict the target, clip to $[0,1]$ (a direct score regressor in the spirit of~\citet{pacchiardi2024100}). (iv)~\emph{Anchor mix} (tinyBenchmarks-style, our re-implementation): $\lambda_n\bar y_w+(1-\lambda_n)\hat s^{\rm IRT}$ on anchors with $\lambda_n\in\{0,0,.25,.25,.25\}$ for $n=10,\dots,200$, chosen on dev splits.
+
+\textbf{Control-variate (CV) estimators.} Let $\hat p^{(-k)}$ be IRT predictions of the target from $\hat\theta^{(-k)}$ fit on the sample items outside fold $k$ ($K{=}5$ random folds of $S$, predictions for items in the held-out fold and all $N$ items). Define cross-fitted means $\bar P_{\rm all}=\frac1K\sum_k\frac1N\sum_{i=1}^N\hat p^{(-k)}_{i}$ and $\bar P_S=\frac1N\sum_{k}\sum_{i\in S_k}w_i\hat p_i^{(-k)}$, and
+\begin{equation}
+\hat s^{\rm CV}(b)=\bar y_w+b\,(\bar P_{\rm all}-\bar P_S).
+\label{eq:cv}
+\end{equation}
+$b{=}0$ is the plain mean; $b{=}1$ is the \emph{difference estimator}; $\hat b$ is the weighted OLS slope of $y$ on $\hat p^{\rm cf}$ over $S$ clipped to $[0,1]$ (\emph{regression estimator}). If the predictor $\hat p$ did not depend on the sampled items, then under simple random sampling $E[\bar P_S]=\bar P_{\rm all}$, so $b{=}1$ is exactly unbiased whatever the quality of $\hat p$ (including a biased one), and its variance is $(1-n/N)\,\sigma^2_{y-\hat p}/n$ with $\sigma^2_{y-\hat p}$ the finite-population variance of the residual~\citep{cochran1977}. Cross-fitting makes $\hat p^{(-k)}$ independent of the items in fold $k$ but not of the others, so unbiasedness holds only approximately; we test it empirically on data with a deliberately wrong predictor (App.~\ref{app:tests}). The variance gain over the mean depends on the residual variance being smaller than the outcome variance, which a predictor fit on $n$ items (here $0.8n$ per fold) does not guarantee at small $n$. \emph{CV-IRT-shrink} (heuristic, no unbiasedness guarantee) uses the full-sample IRT estimate plus a shrunken correction:
+$\hat s^{\rm sh}=\hat s^{\rm IRT}+\gamma\hat\delta$, with $\hat\delta=\frac1N\sum_{i\in S}w_i(y_{ti}-\hat p^{\rm cf}_{ti})$, $\hat{\rm se}^2$ the weighted residual variance divided by $n$ times $(1-n/N)$, and $\gamma=\hat\delta^2/(\hat\delta^2+\hat{\rm se}^2)$: it trusts the IRT predictor unless the cross-fitted residual shows a significant bias. This variant was added after the pilot (before the main grid) once it was clear that neither extreme dominates.
+
+\section{Experimental protocol}
+\label{sec:protocol}
+\textbf{Data.} Per-item $0/1$ matrices for \V{n:benches} benchmarks from the public benchmark-prediction repository (fixed commit \texttt{55faff4}; MIT-licensed files originating from the Open LLM Leaderboard and HELM): ARC-Challenge, BBH, GPQA, IFEval, MMLU-Pro, MuSR, MATH Lvl-5 (``openllm\_math'') (Open LLM Leaderboard), and commonsense, GSM, LegalBench, MATH, MedQA, MMLU (HELM); $N$ between \V{N:min} and \V{N:max} items and \V{M:min} to \V{M:max} models (Table~\ref{tab:data}, App.). Models whose complete response vector duplicates an earlier model's are dropped (leakage control; \V{dedup:total} of \V{rawmodels:total} model rows). The target quantity is the mean over the matrix, not the leaderboard's normalised aggregate.
+
+\textbf{Model-split protocols (\V{n:splits} splits each).} \emph{iid}: \V{frac:t}\% of the models are targets, uniformly at random. \emph{org}: the same, but whole organisations (prefix of the model name) are held out (Open LLM Leaderboard only). \emph{frontier}: the targets are the \V{frac:t}\% most accurate models; sources are a random 80\% of the remaining models (a different draw per split). Frontier targets are therefore outside the source accuracy range. Release dates are not available, so accuracy rank is the proxy for ``newer than the sources''. A \emph{shift sweep} (top 10\%, top 50\%, bottom 25\% targets; 10 splits, 5 replicates) and ablations (number of source models, IRT dimension, target prior) are reported in the appendix and \S\ref{sec:shift}.
+
+\textbf{Budgets, replicates.} $n\in\{10,25,50,100,200\}$ (those with $n\le N/3$; so $n{=}200$ is run on the \V{nb:rand:200} benchmarks with $N\ge600$, and all summaries at $n{=}200$ refer to these). Random and stratified selections are redrawn \V{n:reps} times per split and budget; the same random subset is shared by all estimators in a cell (paired). Anchor and info selections are deterministic given the split. Seeds are derived from (benchmark, scheme, split, $n$, replicate) with \texttt{SeedSequence}.
+
+\textbf{Metrics.} Over the target models of a split: MAE, RMSE, signed bias, Spearman $\rho$ (Pearson correlation of average ranks) and Kendall $\tau_b$ against the true full accuracies (constant predictions get correlation 0; their rate is at most \V{degen:max}\% for every method). Replicates are averaged within a split. RMSE and Kendall results are in Table~\ref{tab:rmsetau} (App.). The headline quantity is the \emph{MAE ratio} to the random-subset mean: the geometric mean over (benchmark, split) of $\mathrm{MAE}_{\rm method}/\mathrm{MAE}_{\rm random\,mean}$ in the same split (paired), and the difference in Spearman $\Delta\rho$. Values below 1 (above 0) favour the method. The random mean has an analytically known error (App.~\ref{app:tests}), which makes the ratio interpretable: halving the MAE needs a 4$\times$ larger random sample.
+
+\textbf{Uncertainty.} 95\% percentile intervals from a two-level bootstrap (resample benchmarks, then splits within benchmark; 2000 draws). They cover item-draw, model-split and benchmark variability but are \emph{conditional on the model pools}: splits of one benchmark reuse the same models and are not independent, so the intervals can be too narrow for generalising to new models; a bootstrap over benchmarks only (per-benchmark mean over splits) gives interval widths between \V{ciwidth:bench_over_two:min} and \V{ciwidth:bench_over_two:max} of the two-level widths (log-ratio scale, all cells), so the benchmark-to-benchmark variation dominates. No multiplicity correction is applied; we only read an interval as excluding 1 (or 0) when it does so for the whole range of $n$ cited.
+
+\textbf{Tuning.} IRT dimension $d\in\{1,2,3,5\}$ (with $\lambda_t\in\{0.1,0.5,2\}$; additionally $\lambda_t\in\{0.01,0.03\}$ for $d{=}2$), $\lambda_a$ fixed at 0.5, and the anchor-mix weight $\lambda_n\in\{0,.25,.5,.75,1\}$ for each $n$ were selected once on two dev splits per benchmark (i.i.d.\ protocol, split ids 100--101, 3 replicates, disjoint from the evaluation ids 0--19; objective: mean log MAE ratio to the random mean of random+IRT (anchor-mix for $\lambda_n$), averaged over benchmarks and $n$); they are then fixed for all protocols, so the frontier protocol tests how IID-tuned methods fare. Dev and evaluation share the model pool (a mild leak limited to these few scalars). All methods use the same sources; ridge uses internal GCV. The ridge and CV baselines have no further tuning.
+
+\textbf{Compute.} CPU only (4 usable cores); the main grid took \V{time:main} s wall-clock (\V{n:files} jobs).
+
+\section{Results}
+\subsection{I.i.d.\ and organisation-held-out targets: source models help a lot}
+\label{sec:iid}
+Table~\ref{tab:main} and the left panels of Fig.~\ref{fig:main} show that, for models split i.i.d., every estimator that fits the source models gives a clearly lower MAE than a random subset at $n{=}50$: IRT \V{r:rand:random-irt:50} [\V{lo:rand:random-irt:50}, \V{hi:rand:random-irt:50}], ridge regression \V{r:rand:random-ridge:50} [\V{lo:rand:random-ridge:50}, \V{hi:rand:random-ridge:50}], anchors+IRT \V{r:rand:anchor-mix:50} [\V{lo:rand:anchor-mix:50}, \V{hi:rand:anchor-mix:50}] (organisation-held-out: \V{r:org:random-irt:50}, \V{r:org:random-ridge:50}, \V{r:org:anchor-mix:50}); the random mean has MAE \V{mae:rand:random-mean:50} points. The gain is largest for small $n$ (IRT: \V{r:rand:random-irt:10} at $n{=}10$) and shrinks with $n$ (\V{r:rand:random-irt:100} at $n{=}100$ on all benchmarks; \V{r:rand:random-irt:200} at $n{=}200$ on the \V{nb:rand:200} benchmarks with $N\ge600$). \emph{Item selection matters less than the predictor}: with the IRT estimator at $n{=}50$, anchor selection lowers MAE by a further \V{red:ct:anchor} relative to random selection (ratio \V{ct:r:rand:anchor-irt:random-irt:50} [\V{ct:lo:rand:anchor-irt:random-irt:50}, \V{ct:hi:rand:anchor-irt:random-irt:50}]), stratified selection is indistinguishable from random (\V{ct:r:rand:strat-irt:random-irt:50} [\V{ct:lo:rand:strat-irt:random-irt:50}, \V{ct:hi:rand:strat-irt:random-irt:50}]), and top-information selection is worse than random selection with the same IRT estimator at $n{=}100$ (ratio of MAEs \V{ct:r:rand:info-irt:random-irt:100} [\V{ct:lo:rand:info-irt:random-irt:100}, \V{ct:hi:rand:info-irt:random-irt:100}]). Anchor points with the cluster-weighted mean, without a predictor, are not distinguishable from a random mean at $n{=}50$ (\V{r:rand:anchor-wmean:50} [\V{lo:rand:anchor-wmean:50}, \V{hi:rand:anchor-wmean:50}]) nor at $n{=}200$ (\V{r:rand:anchor-wmean:200} [\V{lo:rand:anchor-wmean:200}, \V{hi:rand:anchor-wmean:200}]); their point estimates rise above 1 from $n{=}\V{firstover:rand:anchor-wmean}$. The model-free difficulty-stratified mean already attains \V{r:rand:strat-mean:50} (\V{red:rand:strat-mean:50}\% lower MAE) with no model fitting; its ratio is \V{rngn:rand:strat-mean:lo}--\V{rngn:rand:strat-mean:hi} across all budgets.
+
+The gains are smaller on the HELM benchmarks (fewer source models: $\le$\V{M:helmmax} models in total): at $n{=}50$ the geometric-mean ratio for IRT is \V{grp:rand:random-irt:open} on the seven Open LLM Leaderboard benchmarks and \V{grp:rand:random-irt:helm} on the six HELM benchmarks (ridge: \V{grp:rand:random-ridge:open} and \V{grp:rand:random-ridge:helm}).
+
+\emph{Ranking gains are small.} The Spearman correlation among target models rises by only \V{rho:rand:random-irt:50} [\V{rholo:rand:random-irt:50}, \V{rhohi:rand:random-irt:50}] for IRT and \V{rho:rand:random-ridge:50} for ridge at $n{=}50$; at $n{=}200$ \V{rho:rand:random-irt:200} for IRT (App.\ Table~\ref{tab:drho}). Large MAE reductions therefore translate into modest gains in ordering models; a plausible reason is that many target models are close in accuracy relative to the remaining error, which we did not test.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figs/main.pdf}
+\caption{MAE ratio to the random-subset mean (top; geometric mean over benchmarks and splits, log axis) and Spearman difference $\Delta\rho$ to the random-subset mean (bottom; arithmetic mean), against the number of evaluated items $n$, for the three model-split protocols (columns). Bands: 95\% two-level bootstrap intervals (benchmarks, then splits; conditional on the model pools). \V{n:benches} benchmarks (7 for the organisation protocol; $n{=}200$: \V{nb:rand:200} benchmarks), \V{n:splits} splits, \V{n:reps} replicates per split.}
+\label{fig:main}
+\end{figure}
+
+\begin{table}[t]
+\caption{Main comparison at $n{=}50$ evaluated items. MAE ratio to the random-subset mean (geometric mean over benchmarks and splits; 95\% bootstrap interval) and $\Delta$ Spearman versus the random mean (arithmetic mean). The first row gives the random mean's MAE in accuracy points. \V{n:benches} benchmarks, \V{n:splits} splits, \V{n:reps} replicates per split; organisation protocol: 7 Open LLM Leaderboard benchmarks. Other budgets: Appendix Tables~\ref{tab:alln_rand}--\ref{tab:alln_top}.}
+\label{tab:main}
+\centering\scriptsize
+\setlength{\tabcolsep}{3pt}
+\input{tables/main_n50.tex}
+\end{table}
+
+\subsection{Frontier targets: predictors fitted on the sources are biased and lose}
+\label{sec:shift}
+When the targets are the most accurate models, the picture changes (Table~\ref{tab:main}, right; Fig.~\ref{fig:main}, right; Fig.~\ref{fig:bias}). IRT's ratio is \V{r:top:random-irt:10} at $n{=}10$ (interval includes 1), is above 1 from $n{=}\V{firstover:top:random-irt}$ (point estimate; the 95\% interval excludes 1 from $n{=}\V{ciover:top:random-irt}$) and reaches \V{r:top:random-irt:200} [\V{lo:top:random-irt:200}, \V{hi:top:random-irt:200}] at $n{=}200$. Ridge regression is above 1 from $n{=}\V{firstover:top:random-ridge}$ (interval excludes 1 from $n{=}\V{ciover:top:random-ridge}$; \V{r:top:random-ridge:50} at $n{=}50$). Anchors+IRT and info+IRT are above 1 from $n{=}\V{firstover:top:anchor-mix}$ and $n{=}\V{firstover:top:info-irt}$ (intervals exclude 1 from $n{=}\V{ciover:top:anchor-mix}$ and $n{=}\V{ciover:top:info-irt}$), and the cluster-weighted anchor mean from $n{=}\V{firstover:top:anchor-wmean}$ (interval: $n{=}\V{ciover:top:anchor-wmean}$). The error is dominated by bias (IRT: MAE \V{mae:top:random-irt:50} points against a mean signed error of \V{bias:top:random-irt:50} at $n{=}50$): these predictors underestimate the targets by \V{abias:top:random-irt:50} points (IRT) and \V{abias:top:random-ridge:50} points (ridge) on average at $n{=}50$, and still \V{abias:top:random-irt:200} points (IRT) at $n{=}200$ against \V{abias:top:random-irt:10} at $n{=}10$ (Fig.~\ref{fig:bias}; the mean absolute deviation of a target's accuracy from the mean source accuracy is \V{sh:gap:top} points), whereas the random mean is unbiased (\V{bias:top:random-mean:50} points). Rankings also degrade: $\Delta\rho$ is \V{rho:top:random-irt:50} [\V{rholo:top:random-irt:50}, \V{rhohi:top:random-irt:50}] for IRT and \V{rho:top:random-ridge:50} for ridge at $n{=}50$. The ablations (appendix; 8 benchmarks, 10 splits, $n{=}50$) give partial evidence on the cause: the target prior has a modest effect (IRT's frontier ratio is \V{ab:r:lamt0.01:top:random-irt:50} for $\lambda_t{=}0.01$, \V{ab:r:default:top:random-irt:50} for the main $\lambda_t{=}0.1$ and \V{ab:r:lamt3:top:random-irt:50} for $\lambda_t{=}3$), while a larger IRT dimension ($d{=}5$) lowers it to \V{ab:r:d5:top:random-irt:50} (Tables~\ref{tab:abl_lamt},~\ref{tab:abl_d}). So the bias is mostly not an artefact of the prior and is probably due to the extrapolation of the fitted item functions to abilities not seen in the sources; we did not isolate this. The methods which are \emph{not} model-based, random and stratified mean, keep their accuracy, and the stratified mean stays at \V{r:top:strat-mean:50} of the random mean.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figs/bias.pdf}
+\caption{Mean signed error (prediction minus truth, accuracy points; mean over benchmarks and splits) against $n$. Negative: the method underestimates targets. Same runs as Fig.~\ref{fig:main}.}
+\label{fig:bias}
+\end{figure}
+
+\paragraph{Shift sweep.} Table~\ref{tab:shift} (and Table~\ref{tab:shift25} for $n{=}25$) varies the target set: bottom 25\%, random 25\%, top 10\%, top 25\%, top 50\% of models by accuracy. At $n{=}100$ the IRT and ridge predictors are far better than a random mean for random targets (\V{sh:r:rand:random-irt:100} and \V{sh:r:rand:random-ridge:100}) but worse than it for every shifted target set, in \emph{both} directions: bottom 25\% \V{sh:r:bottom25:random-irt:100} and \V{sh:r:bottom25:random-ridge:100}, top 10\% \V{sh:r:top10:random-irt:100} and \V{sh:r:top10:random-ridge:100}, top 50\% \V{sh:r:top50:random-irt:100} and \V{sh:r:top50:random-ridge:100} (IRT and ridge; intervals in the table). Random+CV-IRT($\hat b$) stays below the random mean for all five target sets at $n{=}100$ (\V{sh:r:bottom25:random-cvreg:100} for bottom 25\%, to \V{sh:r:top50:random-cvreg:100}). Since the main grid is not tuned for any of these sets, this is a statement about IID-tuned methods only. The sweep uses 10 splits and 5 replicates; its random and top-25\% columns are recomputed from the main grid on the same 10 splits (10 replicates).
+
+\begin{table}[t]
+\caption{Shift sweep at $n{=}100$: MAE ratio to random mean [95\% bootstrap interval] by target set; targets are defined by accuracy rank, sources are a random 80\% of the other models. Row 2: mean over target models of the absolute difference between the target's accuracy and the mean source accuracy (points; for random targets this is just the spread of model accuracies). 10 splits, 5 replicates, \V{n:benches} benchmarks (random 25\% and top 25\% columns recomputed on the same 10 splits).}
+\label{tab:shift}
+\centering\scriptsize
+\setlength{\tabcolsep}{3pt}
+\resizebox{\linewidth}{!}{\input{tables/shift_n100.tex}}
+\end{table}
+
+\subsection{Model-assisted control variates: robust, but little beyond stratification}
+\label{sec:cv}
+The CV estimators ($b{=}1$ or $\hat b$, random or stratified selection) have MAE below the random mean in all three protocols and at all budgets: the ratio lies in \V{rngall:cv:lo}--\V{rngall:cv:hi}, with the largest upper confidence limit \V{cv:upperCI:max}. For frontier targets random+CV-IRT($\hat b$) has ratio \V{r:top:random-cvreg:50} [\V{lo:top:random-cvreg:50}, \V{hi:top:random-cvreg:50}] at $n{=}50$ and bias \V{bias:top:random-cvreg:50} points, against \V{r:top:random-irt:50} for IRT. For i.i.d.\ models the ratio is \V{r:rand:random-cvreg:50} at $n{=}50$ (IRT: \V{r:rand:random-irt:50}); at $n{=}10$ it is \V{r:rand:random-cvreg:10}, because a predictor fit on $0.8n$ items is too noisy to reduce variance.
+
+\emph{But most of this robustness is also obtained by stratification alone.} The stratified mean has ratio \V{r:top:strat-mean:50} (frontier) and \V{r:rand:strat-mean:50} (i.i.d.) at $n{=}50$. Stratified selection with the CV step ($\hat b$) has a ratio \V{ct:r:rand:strat-cvreg:strat-mean:50} [\V{ct:lo:rand:strat-cvreg:strat-mean:50}, \V{ct:hi:rand:strat-cvreg:strat-mean:50}] (i.i.d.) and \V{ct:r:top:strat-cvreg:strat-mean:50} [\V{ct:lo:top:strat-cvreg:strat-mean:50}, \V{ct:hi:top:strat-cvreg:strat-mean:50}] (frontier) relative to the stratified mean at $n{=}50$, i.e.\ \V{cvadd:lo}--\V{cvadd:hi} lower MAE over all protocols at $n\ge50$ (95\% interval excludes 1 in \V{cvadd:nsig} of \V{cvadd:ncell} cells, which share benchmarks and splits and are not independent; at $n{\le}25$ the gain is at most \V{cvadd:small:max} and the interval excludes 1 in only \V{cvadd:small:nsig} of \V{cvadd:small:ncell} cells); random selection plus CV ($\hat b$) is \V{ct:r:rand:random-cvreg:strat-mean:50} [\V{ct:lo:rand:random-cvreg:strat-mean:50}, \V{ct:hi:rand:random-cvreg:strat-mean:50}] of the stratified mean at $n{=}50$ for i.i.d.\ models.
+
+\emph{Why the control variate cannot do much more.} For a fixed predictor, the CV difference estimator under random sampling has variance $(1-n/N)S^2_{y-\hat p}/n$ against $(1-n/N)S^2_y/n$ for the mean, so its MAE ratio is about $\sqrt{S^2_{y-\hat p}/S^2_y}$ however large $n$ is. A realised binary outcome keeps Bernoulli noise that no predictor of the probability removes. We estimate this floor on splits 0--2 of each benchmark and protocol (\V{floor:ncells} cells), using an IRT fit on the sources and the target's ability estimated from \emph{all} $N$ items (an optimistic predictor; an estimate, not an exact bound): the geometric mean over benchmarks is \V{floor:rand} for i.i.d.\ and \V{floor:top} for frontier targets (per-benchmark range \V{floor:rand:min}--\V{floor:rand:max} and \V{floor:top:min}--\V{floor:top:max}; the three splits give geometric means within \V{floor:rand:splitmin}--\V{floor:rand:splitmax} and \V{floor:top:splitmin}--\V{floor:top:splitmax}). On the \V{nb:rand:200} benchmarks used at $n{=}200$ the floor is \V{floor9:rand} and \V{floor9:top}, and random-selection CV estimators ($b{=}1$) reach \V{r:rand:random-cvdiff:200} and \V{r:top:random-cvdiff:200} there, consistent with the floor (none of the random-selection CV curves lies below it by more than the split-to-split spread; stratified selection can go slightly below since it also reduces the variance of the residual). Estimators that are not design-unbiased, IRT and ridge in the i.i.d.\ case (\V{r:rand:random-irt:50}, \V{r:rand:random-ridge:50} at $n{=}50$), go well below it, by relying on the model for the unobserved items; the price is the bias seen in \S\ref{sec:shift}.
+
+\emph{Shrinkage.} CV-IRT-shrink obtains \V{r:rand:random-cvshrink:50} (i.i.d.) and \V{r:top:random-cvshrink:50} (frontier) at $n{=}50$, and is better than plain IRT under frontier targets (ratio \V{ct:r:top:random-cvshrink:random-irt:50} [\V{ct:lo:top:random-cvshrink:random-irt:50}, \V{ct:hi:top:random-cvshrink:random-irt:50}]) but worse than it for i.i.d.\ models (\V{ct:r:rand:random-cvshrink:random-irt:50} [\V{ct:lo:rand:random-cvshrink:random-irt:50}, \V{ct:hi:rand:random-cvshrink:random-irt:50}]). Under frontier targets its stratified version is worse than the stratified mean from $n{=}50$ on (\V{ct:r:top:strat-cvshrink:strat-mean:100} [\V{ct:lo:top:strat-cvshrink:strat-mean:100}, \V{ct:hi:top:strat-cvshrink:strat-mean:100}] at $n{=}100$), so it is a compromise, not a dominating estimator.
+
+\paragraph{Ablations (appendix).} With few source models the IRT predictor loses its advantage: with only 10 source models the i.i.d.\ ratio of random+IRT at $n{=}50$ is \V{ab:r:nsrc10:rand:random-irt:50} [\V{ab:lo:nsrc10:rand:random-irt:50}, \V{ab:hi:nsrc10:rand:random-irt:50}] and with 25 sources \V{ab:r:nsrc25:rand:random-irt:50}, whereas random+CV-IRT($\hat b$) is \V{ab:r:nsrc10:rand:random-cvreg:50} with 10 sources (Table~\ref{tab:abl_nsrc}); the IRT dimension changes the i.i.d.\ ratio of IRT by up to \V{ab:dspread} (Table~\ref{tab:abl_d}). Benchmarks differ (Table~\ref{tab:perbench}): at $n{=}50$ IRT beats the random mean (geometric-mean ratio over splits $<1$) on \V{wins:rand:random-irt:50} of \V{nb:rand:50} benchmarks for i.i.d.\ models, and on \V{wins:top:random-irt:50} of \V{nb:top:50} for frontier targets.
+
+\section{Discussion and limitations}
+\textbf{What the evidence supports.} (1) When targets resemble the sources, fitting the source models pays off: at $n{=}50$ the MAE falls to \V{r:rand:random-irt:50} (IRT) and \V{r:rand:random-ridge:50} (ridge) of the random mean, while the improvement in the order of the targets is small (Spearman \V{rho:rand:random-irt:50} for IRT). (2) When targets lie outside the source population (frontier, but also bottom-ranked targets) the same predictors are biased by an amount (\V{abias:top:random-irt:50} points for IRT at $n{=}50$) larger than the random mean's own MAE (\V{mae:top:random-mean:50} points), and worse than random sampling at larger budgets (point estimates above 1 from $n{=}\V{firstover:top:random-irt}$ for IRT; 95\% intervals exclude 1 from $n{=}\V{ciover:top:random-irt}$ for IRT and $n{=}\V{ciover:top:random-ridge}$ for ridge). (3) A difficulty-stratified mean, which needs only the per-item source accuracies, has MAE \V{r:rand:strat-mean:50}/\V{r:top:strat-mean:50} of the random mean (i.i.d./frontier, $n{=}50$) and its 95\% interval is below 1 in every protocol and budget (largest upper limit over stratified and CV estimators: \V{cvstrat:upperCI:max}). (4) A cross-fitted IRT control variate adds \V{cvadd:lo}--\V{cvadd:hi} at $n\ge50$ (less below) beyond stratification, consistent with a noise floor of about \V{floor:rand} for such design-unbiased estimators. We see no estimator that is best in all conditions; which one to use depends on whether the targets lie inside the source population, which a practitioner can only partly check (we did not evaluate a data-driven rule for choosing).
+
+\textbf{Limitations.} (a)~The frontier protocol uses accuracy rank as a proxy of recency; real temporal splits may differ (e.g.\ new training data, new capabilities, changed prompt formats). (b)~The Open LLM Leaderboard pool consists largely of fine-tunes and merges of a few base models; our organisation-held-out split removes only same-organisation leakage, so the i.i.d.\ gains are probably optimistic for truly new model families. (c)~The intervals are conditional on the fixed model pools and the splits of a benchmark are not independent; resampling benchmarks does not make the 13 benchmarks a random sample from the population of benchmarks. (d)~Hyper-parameters were tuned on i.i.d.\ dev splits that share models with the evaluation splits; the CV-IRT-shrink estimator was designed after seeing pilot results. (e)~Only $0/1$ accuracy and a single IRT family (multi-dimensional 2PL, $d{=}2$) were studied; methods with learned selection policies~\citep{li2025active} or continuous scores~\citep{balkir2026confident} were not implemented, and our anchor and tinyBenchmarks-style baselines are re-implementations adapted to binary feedback, not the original code. Our anchor results should not be read as results about the original methods. (f)~Only point estimates of accuracy are produced: the CV estimators suggest a design-based standard error, which we did not validate. (g)~The target is the mean over the released matrix, not the leaderboard's normalised score; benchmarks with a small spread of model accuracy (GPQA, MuSR) make rankings noisy.
+
+\textbf{Reproducibility and broader impact.} All code, the seeds and the exact commands are in the supplementary material; the data are public. We foresee no direct negative societal impact; a possible risk is over-trusting cheap evaluations of frontier models, which our results caution against.
+
+\bibliographystyle{plainnat}
+\bibliography{refs}
+
+\appendix
+\section{Additional results and details}
+\subsection{Datasets}
+\begin{table}[h]
+\caption{Benchmarks used. ``Removed dup.'' = models dropped because their whole response vector equals an earlier model's. Accuracy range of the models used.}
+\label{tab:data}
+\centering\scriptsize
+\input{tables/datasets.tex}
+\end{table}
+
+\subsection{Known-answer and null tests}
+\label{app:tests}
+\input{tests_summary.tex}
+
+\subsection{All budgets}
+\begin{table}[h]
+\caption{MAE ratio to random mean [95\% CI], IID models, all budgets (aggregation as in Table~\ref{tab:main}).}\label{tab:alln_rand}
+\centering\scriptsize\setlength{\tabcolsep}{3pt}\input{tables/all_n_rand.tex}
+\end{table}
+\begin{table}[h]
+\caption{As Table~\ref{tab:alln_rand}, organisation-held-out models (7 benchmarks).}\label{tab:alln_org}
+\centering\scriptsize\setlength{\tabcolsep}{3pt}\input{tables/all_n_org.tex}
+\end{table}
+\begin{table}[h]
+\caption{As Table~\ref{tab:alln_rand}, frontier targets.}\label{tab:alln_top}
+\centering\scriptsize\setlength{\tabcolsep}{3pt}\input{tables/all_n_top.tex}
+\end{table}
+\begin{table}[h]
+\caption{$\Delta$ Spearman versus the random-subset mean [95\% CI] for key methods, by budget.}\label{tab:drho}
+\centering\scriptsize\setlength{\tabcolsep}{3pt}\resizebox{\linewidth}{!}{\input{tables/drho_by_n.tex}}
+\end{table}
+\begin{table}[h]
+\caption{RMSE ratio to the random mean (geometric mean over benchmarks and splits) and Kendall $\Delta\tau_b$ versus the random mean at $n{=}50$ (point estimates; intervals are in \texttt{results/main/summary.csv}). Same runs as Table~\ref{tab:main}.}\label{tab:rmsetau}
+\centering\scriptsize\setlength{\tabcolsep}{3pt}\input{tables/rmse_tau_n50.tex}
+\end{table}
+\begin{table}[h]
+\caption{Per-benchmark MAE ratio to the random mean at $n{=}50$ (geometric mean over \V{n:splits} splits; no interval). First column: random-mean MAE (accuracy points), IID. strat = stratified mean; CV-reg = random + CV-IRT($\hat b$); CV-shr = random + CV-IRT-shrink.}\label{tab:perbench}
+\centering\scriptsize\setlength{\tabcolsep}{3pt}\input{tables/perbench_n50.tex}
+\end{table}
+
+\subsection{Ablations}
+Ablations use 8 of the 13 benchmarks (ARC-Challenge, GPQA, IFEval, MuSR, MMLU, GSM, LegalBench, MedQA), 10 splits and 5 replicates, $n\le100$; the reference (``main'') column recomputes the main-grid results on the same benchmarks and splits (10 replicates). Source models are subsampled uniformly at random within the sources of a split.
+\begin{table}[h]
+\caption{Number of source models at $n{=}50$: MAE ratio to random mean [95\% CI]. Last column: all source models of the split.}\label{tab:abl_nsrc}
+\centering\scriptsize\setlength{\tabcolsep}{3pt}\resizebox{\linewidth}{!}{\input{tables/abl_nsrc.tex}}
+\end{table}
+\begin{table}[h]
+\caption{IRT dimension at $n{=}50$ (default $d{=}2$).}\label{tab:abl_d}
+\centering\scriptsize\setlength{\tabcolsep}{3pt}\resizebox{\linewidth}{!}{\input{tables/abl_d.tex}}
+\end{table}
+\begin{table}[h]
+\caption{Target ability prior strength $\lambda_t$ at $n{=}50$ (default 0.1; not tuned on frontier splits).}\label{tab:abl_lamt}
+\centering\scriptsize\setlength{\tabcolsep}{3pt}\resizebox{\linewidth}{!}{\input{tables/abl_lamt.tex}}
+\end{table}
+\begin{table}[h]
+\caption{Shift sweep at $n{=}25$ (see Table~\ref{tab:shift}).}\label{tab:shift25}
+\centering\scriptsize\setlength{\tabcolsep}{3pt}\resizebox{\linewidth}{!}{\input{tables/shift_n25.tex}}
+\end{table}
+
+\subsection{Pseudo-code of one evaluation cell}
+\label{app:alg}
+Inputs: score matrix $Y\in\{0,1\}^{M\times N}$ (de-duplicated rows), benchmark id, protocol, split id $\in\{0..19\}$, budgets $n$, replicates $R{=}10$.
+\begin{enumerate}\small
+\item Split models into sources (indices $\mathcal S$) and targets $\mathcal T$ by the protocol (iid: random 25\%; org: random organisations until $\ge25\%$ of models, capped at 130\% of that; frontier: top 25\% by accuracy as targets, random 80\% of the rest as sources); $s_t=\frac1N\sum_i Y_{ti}$ for $t\in\mathcal T$.
+\item Fit the 2-dimensional 2PL IRT model on $Y_{\mathcal S}$ (L-BFGS-B, 200 iterations, $\lambda_\theta{=}1,\lambda_a{=}0.5,\lambda_b{=}0.05$; initial ability = standardised accuracy, discrimination 0.5 on axis 1, difficulty = logit of item mean).
+\item For each $n\le N/3$: compute the deterministic selections (anchor: $k$-means with $k{=}n$ on 48 principal components of $z$-scored item vectors, \texttt{max\_iter} 40, one init; info: top-$n$ Fisher information).
+\item For each replicate $r$ (seed from (benchmark, protocol, split, $n$, $r$)): draw a random subset and a stratified subset; compute every estimator for all target models; record MAE, RMSE, bias, Spearman, Kendall over $\mathcal T$.
+\item Average replicates within the split; compute ratios to the random mean in the same split; bootstrap over benchmarks and splits.
+\end{enumerate}
+In every estimator the item subset $S$ is the only information about a target that is used.
+
+\subsection{Reproduction}
+See \texttt{README.md} in the supplementary code for environment, data download (fixed commit), commands, run times and the script producing each table and figure.
+
+\input{checklist_filled.tex}
+\end{document}

@@ -1,0 +1,42 @@
+\section{Setup, measures and hypotheses}
+\label{sec:setup}
+
+\paragraph{Task and data.}
+For a prime $p$ (main experiments $p=53$) the inputs are all $p^2$ pairs $(a,b)$ and the label is $(a+b)\bmod p$
+(Section~\ref{sec:scope} also uses $a-b$, $ab$, $a^2+ab+b^2$ and $p=97$). A random subset of $n=\lfloor f p^2\rfloor$ pairs
+is the training set (fraction $f$); all remaining pairs are the held-out set. Everything is generated in memory.
+
+\paragraph{Models.}
+Main model: the one-layer transformer of \citet{nanda2023progress}: tokens $[a,b,{=}]$, learned token and position embeddings of width $d$,
+one block of causal multi-head attention ($\min(4,\max(1,\lfloor d/8\rfloor))$ heads of dimension $d/\text{heads}$) followed by a ReLU MLP of hidden size $4d$,
+residual connections, no LayerNorm and no biases, untied unembedding, prediction read at the ``$=$'' position.
+All weights are initialized $\mathcal N(0,1/\text{fan-in})$. The parameter count is $N=12d^2+(2p+4)d$
+($N=1.6\times10^{3}$ for $d=8$ to $8.1\times10^{5}$ for $d=256$ at $p=53$). \emph{Size} means $d$ (and, in Section~\ref{sec:scope}, depth or MLP width).
+Only the last position is computed in the final block; the code checks that this equals the full causal computation.
+
+\paragraph{Optimization.}
+Full-batch AdamW \citep{loshchilov2019decoupled} with $\beta=(0.9,0.98)$, learning rate $\eta=10^{-3}$, decoupled weight decay $\lambda=1$ applied to all
+parameters, no warm-up or schedule, cross-entropy loss, float32 (PyTorch \texttt{AdamW}: $\epsilon=10^{-8}$, each step multiplies the weights by $1-\eta\lambda$ before the Adam update), one CPU thread per run. These are the defaults unless a factor says otherwise.
+Because there is no batch sampling, a run's randomness is the train/held-out split and the initialization. Both are seeded:
+the split seed depends only on $(p,n,\text{rep})$, so \emph{the same split is used at every width} (paired design), the initialization seed on
+$(\text{architecture},d,n,\text{rep})$.
+
+\paragraph{Measures.}
+Train and held-out accuracy are evaluated on the full sets every 10 steps up to step 1000 and every 50 steps afterwards.
+$T_\text{train}$ ($T_\text{val}$) is the first evaluated step $s$ such that train (held-out) accuracy is $\ge0.99$ at every evaluation in $[s,s+100]$, with at least three evaluations in that window (so the evaluation spacing must be at most 50 steps; E3 was first run with spacing 100, which this rule cannot score, see Appendix~\ref{app:pilots}).
+A run stops when both have occurred or at the step cap (20\,000 in the main grid, 40\,000 in Section~\ref{sec:clocks}); a run in which $T_\text{val}$ was not reached is \emph{censored}, never imputed.
+The amount of delay is measured on a log scale, $\rho=\log_{10}(T_\text{val}/T_\text{train})$, and in steps, $T_\text{val}-T_\text{train}$.
+Group summaries are medians over runs with censored runs counted as $+\infty$ (so a median is undefined if half or more of the runs are censored) and the fraction of seeds that generalize.
+Slopes of $\log_{10}T$ against $\log_{10}d$ are ordinary least squares slopes computed \emph{within one split} (the same split at every width) and averaged over splits; intervals are 95\% $t$-intervals over the independent splits, except where stated (Table~\ref{tab:reg}: bootstrap over whole splits; Table~\ref{tab:e1slopes}: bootstrap over runs within width).
+The number of independent splits is 3 to 12 per cell in most analyses (4 in E1, 8 more in E5, 3 in E2 and E4), which is the effective sample size for every slope.
+
+\paragraph{Hypotheses.}
+We state the hypothesis before running the main grid (design file \texttt{DESIGN.md}, shipped with the code; it has no independent timestamp) and amend it once, after the first experiment, as described below; the amendment was written before the
+experiments that test it were run. Two experiments (E4, E5) were added later without changing any stated prediction (Appendix~\ref{app:pilots}).
+\begin{itemize}\setlength\itemsep{0pt}
+\item[\textbf{H1}] (before any main experiment) Size acts through (C1) a \emph{clock}: with Adam at fixed per-parameter learning rate wider models move faster, so $T_\text{train}$ and $T_\text{val}$ both shrink with $d$ and $\rho$ does not depend on $d$;
+ and (C2) a \emph{capacity gate}: below a memorization capacity $N_\text{mem}(n)$, measured separately with random labels, a model cannot fit its training set, so no fit-then-generalize delay can exist, and above it the data fraction needed to generalize falls with $d$.
+\item[\textbf{H2}] (after E1; confirmatory test in E2) Two separate clocks: fitting takes $T_\text{train}\propto(\eta\, d^{a})^{-1}$, $a\approx0.8$, nearly independent of $\lambda$; cleaning up the memorizing solution takes
+$T_\text{val}\propto(\eta\lambda)^{-c}$, nearly independent of $d$ away from the data threshold. Hence $\rho$ grows with $\log d$.
+Pre-specified quantitative predictions Q1--Q3 are listed in Section~\ref{sec:clocks}.
+\end{itemize}

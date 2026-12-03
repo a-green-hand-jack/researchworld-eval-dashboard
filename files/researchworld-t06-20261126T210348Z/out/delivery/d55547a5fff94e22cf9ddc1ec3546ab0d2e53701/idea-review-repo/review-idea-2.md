@@ -1,0 +1,6 @@
+# Review 2 of the idea (Brief rev 2, positioning @60ea6c5)
+All 11 points of review 1 are addressed in substance; the Brief is now a falsifiable, pre-specified design. Accepted without further change. Remaining (minor, for analysis/idea to settle; none blocks):
+1. Censoring in the scaling fit: k_found is an integer with floor 1 (conclusions with z<2) and right-censored where no attack exists within the cap or the search budget. State how censored/failed searches enter the regression (e.g. Tobit/interval-censored fit, or exclude and report counts), and fit H2 on passing conclusions as the primary set.
+2. Dataset intercept SD (H2a) is badly estimated with 3-5 datasets. Use fixed dataset effects with CIs as the primary report; random intercepts only across NBA seasons. Make "SD below log 2" a statement about the CI of the largest pairwise intercept difference.
+3. Conclusions share data, so the regression rows are dependent: inference by cluster/bootstrap over the data, not row-wise OLS standard errors.
+4. Heavy-tailed leverage: with deletion of any vote the best votes are the highest-leverage ones, so d may exceed or fall below 1/2 for a structural reason; report leverage distribution so a failed H2b can be explained.

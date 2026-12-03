@@ -1,0 +1,327 @@
+% CVPR 2025 Paper Template; see https://github.com/cvpr-org/author-kit
+
+\documentclass[10pt,twocolumn,letterpaper]{article}
+\usepackage{cvpr}
+
+\input{preamble}
+
+% It is strongly recommended to use hyperref, especially for the review version.
+% hyperref with option pagebackref eases the reviewers' job.
+\definecolor{cvprblue}{rgb}{0.21,0.49,0.74}
+\usepackage[pagebackref,breaklinks,colorlinks,allcolors=cvprblue]{hyperref}
+
+\def\paperID{12345678}
+\def\confName{CVPR}
+\def\confYear{2025}
+
+%%%%%%%%% TITLE - PLEASE UPDATE
+\title{Hear, See, and React: Multimodal LLMs with Identity-Disentangled\\Motion Codes for Listening Head Generation}
+
+\author{Ambitious AI Researcher\\
+AI Research Institute\\
+123 AI Avenue, ML City\\
+{\tt\small researcher@institute.ai}
+}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+%%%%%%%%% ABSTRACT %%%%%%%%%
+Listening head generation synthesizes a listener's non-verbal reactions to a speaker. Recent language-model-based approaches predict discrete listener motion tokens from the speaker's transcript alone, and they entangle motion with the listener's identity, so a new avatar requires retraining. We address both issues with a two-stage framework. First, a multimodal language model reads interleaved tokens of speech content (ASR text), speech acoustics (neural speech-codec tokens), and speaker emotion (discretized facial motion), and autoregressively predicts listener motion tokens. Second, an identity-disentangled VQ-VAE uses Instance Normalization in the encoder to strip static identity statistics from motion, and Adaptive Instance Normalization in the decoder to inject a target identity embedding, so the same motion tokens can be rendered on different faces. On L2L-trevor and RealTalk, our method lowers L2 distance by 33--36\% and Fr\'echet distance by 43--47\% relative to the previous language-model baseline with the same backbone on L2L-trevor, and by 58\% and 65\% on RealTalk. In a user study with 33 volunteers, our results were preferred over the baseline in 86.4\% of comparisons. Our outputs have lower variation and diversity than the ground truth, which we discuss as a limitation.
+%%%%%%%%% ABSTRACT %%%%%%%%%
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+%%%%%%%%% INTRODUCTION %%%%%%%%%
+In face-to-face conversation, listeners continuously produce non-verbal responses such as smiles, nods, and expressions of surprise or empathy. These responses are central to how a conversation is perceived, and virtual agents and avatars that lack them appear unresponsive. Generating appropriate listener reactions from a speaker's behavior is therefore a core problem for digital humans and human--computer interaction, and it is hard because the mapping is one-to-many: many different reactions can be appropriate to the same speaker behavior~\cite{song2023multiple,ng2022learning}.
+
+A recent line of work treats listener motion as a language. LM-listener~\cite{ng2023can} quantizes 3D listener facial motion with a VQ-VAE~\cite{vandenoord2017neural}, treats the resulting codes as additional tokens of a pretrained language model, and predicts them autoregressively from the speaker's transcribed words. This approach has two limitations, illustrated in \cref{fig:teaser}. First, it relies on a \emph{unimodal} input, the text of the speech. Yet the same words can warrant different reactions depending on how they are said and on the speaker's facial expression: a sarcastic or humorous remark with negative words may call for a smile, whereas a serious remark with positive words may call for a calm face. Second, the VQ-VAE codebook \emph{entangles motion with identity}. The model learns both ``how to move'' and ``who is moving'', so the codes carry individual structure and changing the avatar's identity requires retraining.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/figure_1.png}
+  \caption{Comparison between LM-listener~\cite{ng2023can} and our method. (a) LM-listener maps speech content tokens from the speaker's audio to listener motion of a single identity. (b) Ours uses emotion tokens (from the speaker's facial motion) together with acoustic and content tokens (from the audio) in a multimodal LLM, and renders the predicted motion for multiple identities.}
+  \label{fig:teaser}
+\end{figure}
+
+We hypothesize that listener responses are a function of three interacting cues, namely semantic content, acoustic delivery, and the speaker's emotional state, and that identity acts as a static ``style'' applied on top of dynamic ``motion content''. We therefore propose a two-stage framework. A \emph{Multimodal-LM} ingests an interleaved sequence of speech-content, speech-acoustic, and speaker-emotion tokens and predicts discrete listener-response tokens. An \emph{identity-disentangled VQ-VAE} then renders these tokens: Instance Normalization (IN)~\cite{ulyanov2016instance} in the encoder removes per-sequence feature statistics so that the codebook holds identity-agnostic motion primitives, and Adaptive Instance Normalization (AdaIN)~\cite{huang2017arbitrary} in the decoder injects a target identity embedding.
+
+Our contributions are:
+\begin{itemize}
+  \item A multimodal formulation of listening head generation that tokenizes speech content, speech acoustics, and speaker facial emotion and models them jointly with an LLM.
+  \item An identity-disentangled VQ-VAE that uses IN in the encoder and AdaIN in the decoder, so that a single set of motion codes can be rendered with different target identities without retraining the language model.
+  \item Experiments on two datasets (L2L-trevor and RealTalk) that show lower L2 and Fr\'echet distances than LM-listener, ablations of the input modalities, the two components, and the normalization choice, qualitative evidence for both contributions, and a user study.
+\end{itemize}
+%%%%%%%%% INTRODUCTION %%%%%%%%%
+
+\section{Related Work}
+\label{sec:related_work}
+%%%%%%%%% RELATED WORK %%%%%%%%%
+\noindent\textbf{Listening head generation.}
+Responsive listening head generation was formalized as producing a listener video from speaker audio and video and a reference listener image, with a benchmark and baseline provided by ViCo~\cite{zhou2022responsive}. Follow-up methods include non-autoregressive transformers~\cite{liu2024listenformer}, a denoising diffusion model~\cite{liu2023mfrnet}, and text-guided control of listener motion beyond simple emotion labels~\cite{liu2024customlistener}. Earlier work on interlocutor-aware facial gestures~\cite{jonell2020lets}, the formulation of multiple appropriate facial reactions and its challenge series~\cite{song2023multiple,song2024react}, and a framework that retrieves a listener video for a speaker's speech with LLMs and vision-language models~\cite{geng2023affective} share the goal of socially appropriate reactions. Closest to our work are methods that predict 3D listener facial motion in a discrete space. Learning to Listen~\cite{ng2022learning} combines speaker motion and audio with a cross-attention transformer and a motion VQ-VAE to predict multiple possible listener motions. LM-listener~\cite{ng2023can} instead treats quantized motion as extra language tokens of a pretrained language model driven by the speaker's transcript. Compared with LM-listener, we (i) add acoustic and facial-emotion tokens to the transcript and (ii) change the VQ-VAE so that identity is factored out of the codes. We compare directly only against LM-listener and simple retrieval and random baselines; we did not run head-to-head comparisons with the video-based methods above, which solve a different output problem (video rather than 3D motion codes).
+
+\noindent\textbf{Speech-driven facial animation.}
+Speech-driven 3D facial animation is related but concerns the speaker's own face. VOCA~\cite{cudeiro2019capture} learns a model that factors identity from facial motion, FaceFormer~\cite{fan2022faceformer} predicts motion autoregressively with a transformer, and CodeTalker~\cite{xing2023codetalker} casts the task as a query in a learned discrete motion codebook. Other work disentangles emotion from content~\cite{peng2023emotalk,danecek2023emote} or models identity-specific speaking style~\cite{thambiraja2023imitator,fu2024mimic}; SadTalker~\cite{zhang2023sadtalker} predicts 3D motion coefficients for audio-driven talking-face video. These works show that discrete codes, emotion, and identity are useful for animating a talking face, whereas we address the non-verbal responses of a \emph{listener}, whose motion is not aligned with the audio in the way lips are, and we need the codes to be reusable across identities. Facial parameters in our work come from monocular 3D face regression~\cite{danecek2022emoca}, which builds on parametric face models~\cite{li2017flame,feng2021deca}.
+
+\noindent\textbf{Language models over discrete motion and speech.}
+Discrete tokenization lets language models handle non-text modalities. For motion, VQ-VAE and GPT-style transformers have been used for text-to-motion generation~\cite{zhang2023generating}, and MotionGPT~\cite{jiang2023motiongpt} treats human motion as a foreign language; the conversational full-body avatars of Audio2Photoreal~\cite{ng2024audio2photoreal} combine vector quantization and diffusion. LLMs have also been applied to gesture generation from speech~\cite{xu2024llm} and to semantically aware co-speech gestures~\cite{zhang2024semantic}. For speech, neural codecs~\cite{defossez2022high}, audio language models~\cite{borsos2023audiolm}, and speech tokenizers for speech LLMs~\cite{zhang2024speechtokenizer} give discrete acoustic representations, and speech-enabled LLMs~\cite{zhang2023speechgpt,tang2024salmonn}, visual instruction-tuned LLMs~\cite{liu2023visual}, and a face-to-face spoken dialogue model~\cite{park2024lets} extend language models to other modalities. We build on these ideas by feeding speech content, speech acoustics, and speaker emotion as interleaved discrete tokens to an LLM backbone~\cite{radford2019language,touvron2023llama} and predicting listener motion tokens.
+
+\noindent\textbf{Normalization for style and identity.}
+Instance Normalization~\cite{ulyanov2016instance} normalizes each sample's feature statistics, and AdaIN~\cite{huang2017arbitrary} replaces them with statistics predicted from a style input, which allows arbitrary style transfer. A style-based GAN generator~\cite{karras2019style} borrows this idea and obtains an unsupervised separation of high-level attributes such as pose and identity. We use the same principle for motion sequences: IN removes per-sequence feature statistics in the encoder, and AdaIN re-injects them from a target identity embedding in the decoder. We compare it against Layer Normalization~\cite{ba2016layer} variants in \cref{sec:exp_norm}.
+%%%%%%%%% RELATED WORK %%%%%%%%%
+
+\section{Methodology}
+\label{sec:method}
+%%%%%%%%% METHOD %%%%%%%%%
+Given a speaker's audio and facial motion, we generate the facial motion of a listener in two stages: (i) a Multimodal-LM (\cref{sec:mmlm}, \cref{fig:mmlm}) predicts discrete listener-response tokens from speaker tokens, and (ii) an identity-disentangled VQ-VAE (\cref{sec:idvqvae}, \cref{fig:vqvae}) decodes the tokens into continuous 3D facial motion of a chosen identity. We describe the VQ-VAE first in terms of what it provides to the language model, namely a discrete vocabulary of $V_{LR}=256$ motion tokens.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.92\linewidth]{figures/figure_2.png}
+  \caption{The proposed Multimodal-LLM. For each window, speech content ($\mathbf{W}$, from ASR), speech acoustics ($\mathbf{SA}$, from a speech tokenizer), and speaker emotion ($\mathbf{emo}$, from emotion recognition on the speaker's facial motion) are interleaved and followed by the predicted listener-response tokens ($\mathbf{LR}$). Previously predicted listener tokens are fed back (dashed arrows), and $\mathbf{W}^h$ is the history speech content. Each $\mathbf{LR}$ is decoded into listener facial motion.}
+  \label{fig:mmlm}
+\end{figure*}
+
+\subsection{Multimodal tokenization and sequence modeling}
+\label{sec:mmlm}
+We cast the conversation as a single discrete sequence. For each window of the speaker's stream we extract three token types.
+
+\noindent\textbf{Speech content} $\mathbf{W}$. The speaker audio is transcribed by an ASR system (Whisper~\cite{radford2023whisper}) into words; these are tokenized with the language model's text tokenizer. A history $\mathbf{W}^h$ of the preceding speech content is placed at the start of the sequence as context.
+
+\noindent\textbf{Speech acoustics} $\mathbf{SA}$. A neural speech tokenizer (SpeechTokenizer~\cite{zhang2024speechtokenizer}) maps the audio to discrete acoustic tokens that capture prosody, stress, and delivery style, which the transcript lacks.
+
+\noindent\textbf{Speaker emotion} $\mathbf{emo}$. We extract 3DMM parameters of the speaker's face with EMOCA~\cite{danecek2022emoca}, which also recognizes the speaker's emotion. Facial motion is thereby discretized into one categorical emotion token per window (the qualitative examples in \cref{fig:qualitative} show labels such as ``happy'', ``sad'', ``disgust'', ``anger'', and ``neutral'').
+
+\noindent\textbf{Listener response} $\mathbf{LR}$. The listener's facial motion is converted into $V_{LR}$-way discrete tokens by the identity-disentangled VQ-VAE of \cref{sec:idvqvae}. We add these $V_{LR}$ tokens to the language model's vocabulary.
+
+For window $k$ the sequence contains $\mathbf{W}_k$, $\mathbf{SA}_k$, $\mathbf{emo}_k$, and then the listener tokens $\mathbf{LR}_k$, as in \cref{fig:mmlm}. The LLM models
+\begin{equation}
+  p(\mathbf{LR}_{k} \mid \mathbf{W}^h, \{\mathbf{W}_j, \mathbf{SA}_j, \mathbf{emo}_j, \mathbf{LR}_j\}_{j<k}, \mathbf{W}_k, \mathbf{SA}_k, \mathbf{emo}_k),
+  \label{eq:lm}
+\end{equation}
+autoregressively over the listener tokens, i.e., previously generated listener tokens re-enter the context, so that the response can depend on both the speaker's multimodal expression and the listener's own earlier reactions. We train with the standard next-token cross-entropy loss on the listener tokens. At test time, we use greedy sampling of the motion tokens. We use two backbones: GPT2-Medium~\cite{radford2019language} with full-parameter fine-tuning and LLAMA2-7B~\cite{touvron2023llama} with LoRA~\cite{hu2022lora}.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.92\linewidth]{figures/figure_3.png}
+  \caption{Identity-disentangled VQ-VAE. Listener 3DMM expression and pose parameters $\mathbf{F}^l$ are encoded by an IN encoder into $\mathbf{Z}$, quantized against the codebook $\mathbf{C}$ into $\mathbf{Z}_Q$, and decoded by an AdaIN decoder that is modulated by an identity embedding obtained from the 3DMM identity parameters (red path). The right panel shows the decoder: Conv1D, $L$ stages of upsampling and a residual block (AdaIN, ReLU, Conv1D), and a final Conv1D.}
+  \label{fig:vqvae}
+\end{figure*}
+
+\subsection{Identity-disentangled motion synthesis}
+\label{sec:idvqvae}
+The VQ-VAE~\cite{vandenoord2017neural} is the interface between the language model's discrete output and continuous 3D facial animation. Let $\mathbf{F}^l\in\mathbb{R}^{T\times(d_\psi+d_\theta)}$ be the listener's sequence of 3DMM expression ($d_\psi$) and pose ($d_\theta$) parameters, and let $\mathbf{s}$ be an identity embedding computed from the same face's identity parameters (the yellow vector in \cref{fig:vqvae}). The encoder produces a downsampled feature sequence $\mathbf{Z}\in\mathbb{R}^{(T/r)\times d_c}$ with downsampling rate $r=8$. Each feature is replaced by its nearest entry in the codebook $\mathbf{C}\in\mathbb{R}^{K\times d_c}$ (with $K=V_{LR}=256$ and $d_c=512$),
+\begin{equation}
+  \mathbf{Z}_{Q,t} = \mathbf{C}_{k_t},\quad k_t=\arg\min_{k}\|\mathbf{Z}_t-\mathbf{C}_k\|_2,
+  \label{eq:quant}
+\end{equation}
+and the indices $k_t$ are the listener tokens $\mathbf{LR}$ used by the language model. The decoder reconstructs $\hat{\mathbf{F}}^l=\mathrm{Dec}(\mathbf{Z}_Q;\mathbf{s})$.
+
+\noindent\textbf{Identity erasure with Instance Normalization.} Identity (individual facial structure) is a static attribute of a sequence, whereas motion varies over time. For a feature map $\mathbf{h}\in\mathbb{R}^{C\times T'}$ in the encoder, IN normalizes every channel with statistics computed over time for that sequence only:
+\begin{equation}
+  \mathrm{IN}(\mathbf{h})_c=\frac{\mathbf{h}_c-\mu_c(\mathbf{h})}{\sigma_c(\mathbf{h})},
+  \label{eq:in}
+\end{equation}
+where $\mu_c$ and $\sigma_c$ are the mean and standard deviation of channel $c$ over the time axis. The intuition is that these statistics carry static per-sequence attributes, so that removing them forces the codebook to describe generic, identity-agnostic motion primitives. This differs from normalizing with dataset-wide statistics, which would leave per-person offsets in the features.
+
+\noindent\textbf{Identity injection with AdaIN.} In the decoder residual blocks, the normalized features are re-modulated with scale and shift predicted from the identity embedding,
+\begin{equation}
+  \mathrm{AdaIN}(\mathbf{h},\mathbf{s})=\gamma(\mathbf{s})\odot\mathrm{IN}(\mathbf{h})+\beta(\mathbf{s}),
+  \label{eq:adain}
+\end{equation}
+where $\gamma(\cdot)$ and $\beta(\cdot)$ are learned functions of $\mathbf{s}$ (\cref{fig:vqvae}, right). During training, $\mathbf{s}$ is the embedding of the listener whose motion is being reconstructed. During generation, the LLM outputs identity-agnostic tokens and we choose any target embedding $\mathbf{s}$, so the same tokens can be painted with different identities without retraining the language model.
+
+\noindent\textbf{Training objective.} The VQ-VAE is trained with a reconstruction loss, a codebook loss, a commitment loss, and a velocity loss that constrains temporal differences of the reconstructed motion; the commitment and velocity weights are $0.02$ and $0.5$, and the remaining weights are $1$.
+%%%%%%%%% METHOD %%%%%%%%%
+
+\section{Experiments}
+\label{sec:experiments}
+%%%%%%%%% EXPERIMENTS %%%%%%%%%
+\subsection{Experimental setup}
+\label{sec:setup}
+\noindent\textbf{Datasets and preprocessing.} We use two listener datasets: L2L-trevor~\cite{ng2023can}, a single-listener dataset, and RealTalk~\cite{geng2023affective}, a multi-listener dataset. Videos are cut into 8-second segments and speech separation identifies the listener's segments. EMOCA~\cite{danecek2022emoca} provides 3DMM parameters for both speaker and listener and the speaker emotion, Whisper~\cite{radford2023whisper} the transcripts, and SpeechTokenizer~\cite{zhang2024speechtokenizer} the acoustic tokens. L2L-trevor has 2,366/222/543 training/validation/test segments, and RealTalk has 2,714/238/808.
+
+\noindent\textbf{Baselines.} \emph{GT} is the ground truth. \emph{Random} samples a listener sequence from the training set. \emph{NN Facial Motion} returns the training listener sequence whose speaker facial motion is closest in cosine similarity, and \emph{NN Speech Content} the one whose text embedding (Sentence-BERT~\cite{reimers2019sentence}) is closest. \emph{Naive Random Walk} performs a random walk over the codebook indices of a naive VQ-VAE (no identity disentanglement), and \emph{Ours Random Walk} does the same with our identity-disentangled codebook. \emph{LM-listener}~\cite{ng2023can} is the previous state of the art: a naive VQ-VAE with a language model driven by unimodal speech content, evaluated with GPT2-Medium and LLAMA2-7B backbones.
+
+\noindent\textbf{Metrics.} We follow three criteria. \emph{Realism}: L2 distance (L2) between generated and ground-truth listener motion, and Fr\'echet distance (FD)~\cite{heusel2017gans} between the distributions of generated and real listener motion. \emph{Diversity}: Variation and Diversity scores, for which values closer to GT are preferable rather than larger values. \emph{Synchrony}: paired Fr\'echet distance (P-FD) between generated listener motion paired with the speaker and real pairs, and L2 Affect (reported $\times10^{2}$), which measures the accuracy of facial affect. Lower is better for L2, FD, P-FD and L2 Affect.
+
+\noindent\textbf{Implementation.} The VQ-VAE uses codebook size $V_{LR}=256$, embedding dimension $d_c=512$, downsampling rate $r=8$, and loss weights as in \cref{sec:idvqvae}. GPT2-Medium is fully fine-tuned and LLAMA2-7B is fine-tuned with LoRA, both with AdamW~\cite{loshchilov2019decoupled}; motion tokens are sampled greedily at test time. Unless stated otherwise, ablations use the GPT2-Medium backbone (the ``Full'' row of \cref{tab:components} equals ``Ours (GPT2)'' in \cref{tab:trevor}); the logs do not state which backbone produced the single ``LM-listener'' and ``Ours'' rows on RealTalk. All results are from single runs.
+
+\subsection{Main results}
+\label{sec:main}
+\begin{table}[t]
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{2.6pt}
+  \begin{tabular}{@{}lcccccc@{}}
+    \toprule
+    Method & L2 & FD & Var. & Div. & P-FD & L2 Aff. \\
+    \midrule
+    GT & -- & -- & 0.1148 & 2.6053 & -- & -- \\
+    \midrule
+    Random & 0.6791 & 32.60 & 0.1035 & 2.4601 & 33.79 & 11.11 \\
+    NN Facial Motion & 0.5682 & 26.41 & 0.0896 & 2.2948 & 27.63 & 9.67 \\
+    NN Speech Content & 0.5232 & 23.94 & 0.0884 & 2.2834 & 25.02 & 7.86 \\
+    Naive Random Walk & 0.7103 & 29.51 & 0.2664 & 4.8417 & 31.60 & 9.89 \\
+    LM-listener (GPT2) & 0.4485 & 18.52 & 0.1215 & 2.8880 & 19.99 & 6.49 \\
+    LM-listener (LLAMA2) & 0.4345 & 17.63 & 0.1189 & 2.9374 & 19.16 & 6.40 \\
+    \midrule
+    Ours Random Walk & 0.3456 & 11.92 & 0.0961 & 2.7620 & 13.38 & 3.00 \\
+    Ours (GPT2) & \textbf{0.2848} & \textbf{9.81} & 0.0762 & 2.3280 & \textbf{11.08} & 2.66 \\
+    Ours (LLAMA2) & 0.2910 & 10.09 & 0.0704 & 2.2960 & 11.39 & \textbf{2.58} \\
+    \bottomrule
+  \end{tabular}
+  \caption{Quantitative comparison on L2L-trevor. Var.\ = Variation, Div.\ = Diversity, L2 Aff.\ = L2 Affect ($\times10^2$); FD and P-FD are rounded to two decimals. Bold marks the best of L2, FD, P-FD, and L2 Affect; for Var.\ and Div.\ the target is the GT value.}
+  \label{tab:trevor}
+\end{table}
+
+\begin{table}[t]
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{2.6pt}
+  \begin{tabular}{@{}lcccccc@{}}
+    \toprule
+    Method & L2 & FD & Var. & Div. & P-FD & L2 Aff. \\
+    \midrule
+    GT & -- & -- & 0.0260 & 1.3087 & -- & -- \\
+    \midrule
+    Random & 0.3127 & 15.70 & 0.0437 & 1.7969 & 16.06 & 21.33 \\
+    NN Facial Motion & 0.2951 & 15.10 & 0.0274 & 1.3456 & 15.40 & 19.12 \\
+    NN Speech Content & 0.2773 & 13.72 & 0.0408 & 1.7148 & 14.07 & 16.04 \\
+    Naive Random Walk & 0.2253 & 10.25 & 0.0549 & 2.1963 & 10.72 & 14.06 \\
+    LM-listener & 0.2026 & 9.60 & 0.0313 & 1.5817 & 9.99 & 11.65 \\
+    \midrule
+    Ours Random Walk & 0.1168 & 4.73 & 0.0355 & 1.4534 & 5.50 & 6.48 \\
+    Ours & \textbf{0.0860} & \textbf{3.39} & 0.0130 & 1.0426 & \textbf{3.68} & \textbf{5.25} \\
+    \bottomrule
+  \end{tabular}
+  \caption{Quantitative comparison on RealTalk (same conventions as \cref{tab:trevor}).}
+  \label{tab:realtalk}
+\end{table}
+
+\noindent\textbf{Quantitative comparison.} \Cref{tab:trevor,tab:realtalk} report the comparison. On L2L-trevor, our model with the GPT2 backbone reduces L2 from 0.4485 to 0.2848 ($-36.5\%$) and FD from 18.52 to 9.81 ($-47.0\%$) relative to LM-listener with the same backbone; with LLAMA2 the reductions are $33.0\%$ (L2) and $42.7\%$ (FD). Against the best LM-listener row (LLAMA2), the best of ours reduces L2 by $34.5\%$ and FD by $44.4\%$. P-FD and L2 Affect improve similarly (P-FD $19.99\to11.08$ with GPT2; L2 Affect $6.49\to2.66$). On RealTalk, L2 falls from 0.2026 to 0.0860 ($-57.6\%$) and FD from 9.60 to 3.39 ($-64.7\%$); L2 Affect falls from 11.65 to 5.25. (The summary in our logs quotes 38\%/45\% and 60\%/65\%; the percentages here are recomputed from the table entries.) The two backbones perform similarly on L2L-trevor: GPT2 is slightly better on L2, FD, and P-FD, and the larger LLAMA2 model is slightly better on L2 Affect, so the gain does not come from the larger language model.
+
+The \emph{Random Walk} rows show the effect of the identity-disentangled codebook alone, with no language model. Sampling codes at random from our codebook gives L2 0.3456 and FD 11.92 on L2L-trevor, versus 0.7103 and 29.51 for the naive codebook, and it is better than LM-listener (0.4485/18.52 with GPT2). On RealTalk, the same comparison gives L2 0.1168 versus 0.2253, and also beats LM-listener (0.2026). The identity-disentangled codebook thus learns a better motion prior by itself. Adding the multimodal language model improves all four realism and synchrony metrics further on both datasets.
+
+\noindent\textbf{Variation and diversity.} Our method is \emph{not} closer to the ground truth in Variation and Diversity. On L2L-trevor, ground truth has Variation 0.1148 and Diversity 2.6053; ours are 0.0762/2.3280 (GPT2) and 0.0704/2.2960 (LLAMA2), below the ground truth and below LM-listener (0.1215/2.8880 and 0.1189/2.9374), which are slightly above it. On RealTalk the ground truth is 0.0260/1.3087, ours is 0.0130/1.0426, and LM-listener is 0.0313/1.5817. Our outputs are thus less varied than real listeners, and LM-listener's diversity statistics are closer to the ground truth on RealTalk. We did not test the cause; greedy decoding of motion tokens, which gives one deterministic response per input, is one possible contributor. Naive Random Walk attains very high values (0.2664/4.8417 on L2L-trevor), but this reflects unconstrained random motion rather than better realism, since its L2 and FD are among the worst.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/figure_4.png}
+  \caption{Qualitative comparison on L2L-trevor~\cite{ng2023can} (please zoom in). For four speaker clips, we show the speaker, the ground-truth listener, speaker emotion label, text, and speech style, and the generated listeners of LM-listener and ours. In the first two clips (humorous style, negative words, happy face), ours smiles or laughs in sync, whereas LM-listener does not. In the last two (serious style, positive words, sad or disgusted face), ours stays calm or serious, whereas LM-listener smiles.}
+  \label{fig:qualitative}
+\end{figure*}
+
+\noindent\textbf{Qualitative comparison.} \Cref{fig:qualitative} shows four cases in which text alone is misleading. In the first two clips, the speaker uses humor with negative content (e.g., describing symptoms, ``nobody wants to have dinner with me'') while the facial emotion is happy; our model generates synchronized smiling or laughing, whereas the text-only baseline does not capture the humorous context. In the last two clips, the speaker says positive words (``best'', ``love'') but with a serious or sad face and tone; our listener shows calm, serious expressions, aligned with the speaker's actual state, whereas the baseline produces smiles from the positive words. These are four selected examples and do not by themselves measure how often this happens.
+
+\noindent\textbf{User study.} We conducted a user study with 33 volunteers. Compared with LM-listener, they preferred our results in 86.4\% of instances, judged on emotional alignment and synchronization. Compared with the synthesized ground truth, they preferred ours in 65.8\% of instances, which suggests that the generated motion appears realistic to viewers. We did not record the number of clips per participant or a statistical test, so we report only these proportions.
+
+\subsection{Ablation studies}
+\label{sec:ablation}
+\begin{table}[t]
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{2.6pt}
+  \begin{tabular}{@{}lcccccc@{}}
+    \toprule
+    Input & L2 & FD & Var. & Div. & P-FD & L2 Aff. \\
+    \midrule
+    GT & -- & -- & 0.1148 & 2.6053 & -- & -- \\
+    \midrule
+    W & 0.4485 & 18.52 & 0.1215 & 2.8880 & 19.99 & 6.49 \\
+    W + iSC & 0.4531 & 18.73 & 0.1123 & 2.8307 & 20.25 & 6.42 \\
+    W + SA & 0.4477 & 18.38 & 0.1232 & 2.9453 & 19.89 & 6.65 \\
+    W + emo & 0.4320 & 17.92 & 0.1141 & 2.8006 & 19.36 & 6.00 \\
+    W + iSC + emo & 0.4510 & 18.77 & 0.1071 & 2.7377 & 20.27 & 6.77 \\
+    W + SA + emo & \textbf{0.4027} & \textbf{16.56} & 0.0992 & 2.6329 & \textbf{17.97} & \textbf{5.59} \\
+    \bottomrule
+  \end{tabular}
+  \caption{Ablation of speaker modality tokens on L2L-trevor with the naive VQ-VAE. W = speech content, iSC = implicit speech content, SA = speech acoustics, emo = emotion. Conventions as in \cref{tab:trevor}.}
+  \label{tab:modality}
+\end{table}
+
+\noindent\textbf{Input modalities.} \Cref{tab:modality} adds modalities to the transcript (W) on L2L-trevor, keeping the naive VQ-VAE. Implicit speech content (iSC) brings no gain over W (L2 0.4531 vs.\ 0.4485). Adding speech acoustics (SA) alone gives only a limited change: L2 and FD decrease slightly (0.4477, 18.38) while L2 Affect increases (6.65 vs.\ 6.49). Adding emotion (emo) improves L2 Affect most among single additions (5.99, $-7.6\%$) and also lowers L2 and FD. The combination of W, SA and emo gives the best L2 (0.4027), FD (16.56), P-FD (17.97) and L2 Affect (5.59), i.e., $-10.2\%$ L2 and $-10.5\%$ FD relative to W; its Diversity (2.6329) is also the closest to the ground truth (2.6053) among the rows, but its Variation (0.0992) is lower than the ground truth (0.1148) and than W + iSC + emo. The benefit of SA therefore appears only together with emo in our runs; we did not test why. Adding iSC to W + emo worsens all realism and synchrony metrics (L2 0.4510 vs.\ 0.4320).
+
+\begin{table}[t]
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{2.0pt}
+  \begin{tabular}{@{}lccccccccc@{}}
+    \toprule
+    Method & MM & ID & L2 & FD & Var. & Div. & P-FD & L2 Aff. \\
+    \midrule
+    GT & -- & -- & -- & -- & 0.1148 & 2.6053 & -- & -- \\
+    \midrule
+    Naive & & & 0.4485 & 18.52 & 0.1215 & 2.8880 & 19.99 & 6.49 \\
+    MM only & \checkmark & & 0.4027 & 16.56 & 0.0992 & 2.6329 & 17.97 & 5.59 \\
+    ID only & & \checkmark & 0.3009 & 10.46 & 0.0847 & 2.4312 & 11.76 & 2.95 \\
+    Full & \checkmark & \checkmark & \textbf{0.2848} & \textbf{9.81} & 0.0762 & 2.3280 & \textbf{11.08} & \textbf{2.66} \\
+    \bottomrule
+  \end{tabular}
+  \caption{Ablation of components on L2L-trevor (GPT2). MM = multimodal LM (W + SA + emo), ID = identity-disentangled VQ-VAE; Naive is the LM-listener baseline. Conventions as in \cref{tab:trevor}.}
+  \label{tab:components}
+\end{table}
+
+\noindent\textbf{Components.} \Cref{tab:components} separates the two contributions. The multimodal LM alone reduces L2 by $10.2\%$ and FD by $10.5\%$ relative to the naive baseline, and the identity-disentangled VQ-VAE alone gives $32.9\%$ and $43.5\%$. Combining them gives the best values for L2, FD, P-FD and L2 Affect (0.2848, 9.81, 11.08, 2.66). The additional gain of the multimodal LM on top of the identity-disentangled VQ-VAE is smaller ($5.4\%$ in L2, $6.2\%$ in FD) than its gain on the naive VQ-VAE. The VQ-VAE thus accounts for most of the numerical improvement on L2L-trevor, and the two components are complementary. Variation and Diversity move further below the ground truth as components are added (e.g., Diversity 2.3280 for Full vs.\ 2.6053 for GT), consistent with the lower diversity discussed above.
+
+\begin{table}[t]
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{@{}llccc@{}}
+    \toprule
+    Dataset & Enc., Dec. norm & Rec. & Commit. & PPL \\
+    \midrule
+    L2L-trevor & None, None & 0.60 & 2.10 & 3.53 \\
+    & LN, LN & 0.19 & 0.90 & 3.71 \\
+    & LN, AdaLN & 0.22 & \textbf{0.15} & 3.67 \\
+    & IN, IN & \textbf{0.17} & 0.68 & \textbf{4.00} \\
+    & IN, AdaIN (Ours) & 0.21 & 0.18 & 3.79 \\
+    \midrule
+    RealTalk & None, None & 0.49 & 1.25 & 3.38 \\
+    & LN, LN & 0.05 & 0.27 & 3.82 \\
+    & LN, AdaLN & 0.08 & \textbf{0.05} & 3.68 \\
+    & IN, IN & \textbf{0.04} & 0.20 & \textbf{3.98} \\
+    & IN, AdaIN (Ours) & 0.06 & 0.08 & 3.97 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Normalization choice in the VQ-VAE: reconstruction loss (Rec.), commitment loss (Commit.), and codebook perplexity (PPL). LN = Layer Normalization, AdaLN = its adaptive counterpart. Bold marks the best value per dataset and column for Rec.\ and Commit.\ (lower) and PPL (higher).}
+  \label{tab:norm}
+\end{table}
+
+\noindent\textbf{Normalization choice.}\label{sec:exp_norm}
+\Cref{tab:norm} compares encoder/decoder normalization in the VQ-VAE alone. Any normalization reduces reconstruction loss strongly compared with none (L2L-trevor 0.60 $\to\le0.22$; RealTalk 0.49 $\to\le0.08$), consistent with normalizing by the input's own statistics handling input variance better than fixed dataset-wide statistics. Making the decoder adaptive lowers the commitment loss by a large factor (LN$\to$AdaLN: 0.90 $\to$ 0.15 and 0.27 $\to$ 0.05; IN$\to$AdaIN: 0.68 $\to$ 0.18 and 0.20 $\to$ 0.08), which allows the decoder to adjust its output to the identity instead of forcing the codes to carry it. \Cref{tab:norm} does not single out our choice on every statistic: IN with IN, which cannot inject an identity, has the lowest reconstruction loss and highest perplexity on both datasets, and LN with AdaLN has a lower commitment loss than IN with AdaIN (0.15 vs.\ 0.18, 0.05 vs.\ 0.08). Relative to LN with AdaLN, IN with AdaIN has lower reconstruction loss (0.21 vs.\ 0.22; 0.06 vs.\ 0.08) and higher perplexity (3.79 vs.\ 3.67; 3.97 vs.\ 3.68). The differences between the adaptive variants are small and from single runs; we chose IN/AdaIN on the basis of the per-sequence statistics argument in \cref{sec:idvqvae} and did not train language models on the LN variants.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.92\linewidth]{figures/figure_5.png}
+  \caption{Listener responses generated from the same motion token (``Smile'' and ``Wow'') with different target identities on RealTalk~\cite{geng2023affective}. Naive VQ-VAE (top rows) produces nearly the same expression and pose for every identity; the identity-disentangled VQ-VAE (bottom rows) produces identity-specific variants.}
+  \label{fig:identity}
+\end{figure}
+
+\noindent\textbf{Identity disentanglement.} \Cref{fig:identity} decodes the same latent token with different target identities. With the naive VQ-VAE, a given token yields essentially fixed expressions and poses regardless of identity, so individual style is not captured. With our VQ-VAE, the same token produces identity-specific results; for a ``smile'' token, some identities show an open-mouth smile and others a closed-mouth smile. This is qualitative evidence only. We did not measure identity leakage into the codes or identity fidelity of the rendered motion with a quantitative metric, and the quantitative evidence for the disentanglement is limited to the reconstruction statistics in \cref{tab:norm} and the improvement of the ID-only variant in \cref{tab:components}.
+%%%%%%%%% EXPERIMENTS %%%%%%%%%
+
+\section{Conclusion}
+\label{sec:conclusion}
+%%%%%%%%% CONCLUSION %%%%%%%%%
+We presented a two-stage framework for listening head generation: a multimodal LLM that conditions on speech content, acoustics, and speaker emotion, and an identity-disentangled VQ-VAE with IN in the encoder and AdaIN in the decoder. On L2L-trevor and RealTalk it lowers L2 and Fr\'echet distances relative to the LM-listener baseline, with the larger share of the gain on L2L-trevor coming from the identity-disentangled codebook. The multimodal inputs help most when acoustics and emotion are used together, and qualitative examples show reactions that follow the speaker's emotion rather than the literal sentiment of the words. A user study with 33 volunteers favored our results.
+
+\noindent\textbf{Limitations.} All results come from single runs without variance estimates or significance tests, on two datasets, and only against LM-listener and simple baselines; we did not compare with video-based listening head methods. Our outputs have lower Variation and Diversity than real listeners (\cref{tab:trevor,tab:realtalk}); the role of greedy decoding was not tested. Identity disentanglement is supported qualitatively (\cref{fig:identity}) and by reconstruction statistics, but not by an identity-leakage metric, and the normalization comparison covers the VQ-VAE only. The user study reports only preference rates. The speaker emotion is a small categorical set from an off-the-shelf recognizer, which may limit the range of expressible context; the iSC variant was not helpful in our experiments. Future work includes sampling strategies for more diverse responses, quantitative identity metrics, and evaluation on more speakers and listeners.
+%%%%%%%%% CONCLUSION %%%%%%%%%
+
+{
+    \small
+    \bibliographystyle{ieeenat_fullname}
+    \bibliography{references}
+}
+
+%%%%%%%%% Appendix %%%%%%%%%
+% If you want to add appendix, uncomment the following lines:
+% \appendix
+% \section{xxx}
+%%%%%%%%% Appendix %%%%%%%%%
+
+\end{document}

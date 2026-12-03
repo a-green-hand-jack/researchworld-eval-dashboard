@@ -1,0 +1,1 @@
+`sample.json`: the 14 sampled NeurIPS 2024 main-track papers (proceedings hash, title). `measure.py SAMPLE_JSON PDF_DIR OUT_JSON` measures them (PyMuPDF); `measure.json` is its output for the PDFs downloaded on 2026-11-28 from proceedings.neurips.cc. The PDFs themselves are not committed.
