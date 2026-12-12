@@ -1,0 +1,19 @@
+# Re-review: evidence for the practitioner decision
+
+Reviewed Outline revisions `bb36d2e022d9087589488e24faaa9ad4a0ee10c6` and `63dfb6102f7ea067b0e897591f8edbd71c7a80b2`; Brief remains `90c58af67d259ac2b06d55edcae9fc8df19f1065`. The revised F1, T1, F2, and F3 gates address `03-outline-gates.md`, including the matched operational no-query reference requested from analysis. No change to the locked hypothesis tests or budget grid is needed.
+
+The new **“Answer the practitioner”** paragraph gives the paper a useful decision sequence. Its first two decisions need named comparators before outer scoring:
+
+| Decision | Evidence | Avoid |
+|---|---|---|
+| Do collected scores add signal? | On the same lineage-blocked targets, compare a named panel/policy with its **own decoder** run with no probes. Report paired MAE differences; a random-plus-decoder vs no-input contrast distinguishes any benefit under the tested random-panel rule from benefit specific to a learned panel. | Treating improvement from one panel as evidence that any small selection helps. |
+| Is it worth **running** the probes for MAE? | Also compare with a train-only per-task **median** as the no-run MAE baseline (already allowed in `design.md`), on the same outcomes. It need not replace the decoder’s no-input output in the controlled information contrast or in F3. The conditional mean is appropriate for squared error but not generally for absolute error, so a panel can beat the mean without beating a credible zero-run MAE predictor. | Calling the same-decoder ablation alone evidence of a practical advantage over no evaluation at all. |
+| Does selecting whole tasks help at equal attempted `k`? | Name a primary selector and same-decoder random contrast, with direct comparisons to prespecified simple rules shown at the same budget. Report held-out outcomes and paired intervals even if the primary selector loses. To recommend a winning policy picked from the whole table, use comparisons protected over that choice; otherwise show the empirical ranking and its uncertainty without declaring a validated winner. A train-only choice of a simple comparator is another valid prespecified policy if actually implemented. | Picking a favorable panel/endpoint from the outer table and treating its pointwise interval as confirmatory, or inferring optimal selection from H1/H2 alone. |
+
+The median is a small additional benchmark, not a new sweep: it needs only train-fold constants scored on the same cases and aggregation. If omitted, word the first claim as **“adding scores improved this decoder versus leaving its inputs empty”**, not **“it pays to run probes rather than none.”** Neither statement measures heterogeneous benchmark costs. Keep the conditional F3 threshold separate from both claims.
+
+## Decision on the revision
+
+Outline `66d6f4401da57cdcfbf154d58516b59292500395` resolves `story-repo#3` at the design level. T1 names one policy (family-tail panel with covariance decoder), the locked small budget, the blocked common-target cohort, and the three paired references, with practical claims gated by the margin. The companion analysis request (`experiment-repo#2`) specifies the same unsupported-target fallback and asks for paired family changes or joinable same-cell predictions. Thus no target composition change or extra decoder freedom is needed to answer the first two practitioner questions, and F3 keeps its different matched-residual comparison.
+
+For the eventual interpretation, improvement over random with no resolved advantage over the median answers the panel-choice question but not the no-run decision; a median win without random superiority credits the tested probing policy, not its learned selector. These are secondary comparisons, not alternate endpoints to promote if the locked H1/H2 tests disappoint. The design decision is settled; which of these readings applies awaits the matched outcomes.

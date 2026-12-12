@@ -1,0 +1,84 @@
+\section{Data provenance and audit}\label{app:data}
+The input is the \texttt{data/scores/} snapshot from \citet{zhang2025}, Git commit \texttt{55faff496947789f94e6b5908c77cbc3e84f81ad}. We verify the source files against the accompanying SHA-256 manifest. See the bundle's \texttt{README.md} for acquisition commands, provenance links, and the MIT notice for the packaged matrices. The upstream collections are the Hugging Face Open LLM Leaderboard\footnote{\url{https://huggingface.co/spaces/open-llm-leaderboard/open_llm_leaderboard}} and HELM\footnote{\url{https://github.com/stanford-crfm/helm} (Apache-2.0 for the HELM toolkit).}; this study does not redistribute upstream prompts, completions, weights, or individual benchmark texts. We use the accompanying aligned model lists only for Leaderboard owner splits, including the entire identifier as the owner key if it has no slash. HELM's local row-to-owner mapping is not verified, so no owner split is attempted for HELM. We do not follow the upstream loader's score-based exclusion of all-wrong rows.
+
+\begin{table}[h]
+\centering\small\setlength{\tabcolsep}{3.4pt}
+\input{generated/data}
+\caption{Audit of the input files. ``Repeat ID'' and ``Repeat profile'' are counts in excess of the number of distinct identifiers and response vectors, respectively. ``Zero'' counts completely incorrect rows. SD is the population standard deviation of full row accuracies. A dash means unavailable or unused, not zero.}
+\label{tab:audit}
+\end{table}
+
+\section{Implementation details and verification}\label{app:impl}
+\paragraph{Design.} Source rows preserve original row order within splits. The score and joint embeddings use randomized SVD with four power iterations and seed derived from the benchmark, regime, and fold. Each balanced partition is a deterministic function of that embedding and the budget. To couple Monte Carlo samples, an independent uniform variate per leaf index is mapped to a within-leaf item for each of the three partitions, and a separate uniform permutation of all columns supplies the nested SRS panels. All methods with the same design use the same queried columns, the same truth, and the same target rows; no target outcomes are used to fit item curves or select hyperparameters. Once selected, panel scores are derived from one vector of $k$ binary outcomes per target.
+
+\paragraph{Logistic reference.} For each source row of total $z$, transform $\logit[(z+1/2)/(N+1)]$ to have zero mean and unit population standard deviation over the source rows (floor the denominator at $10^{-6}$). Per item, use $p_i(u)=\operatorname{logistic}(a_i u+b_i)$. Initial slopes are zero, with intercept $\logit[(\sum_a S_{ai}+1/2)/(m+1)]$. Fit by 18 penalized Newton updates for the two coefficients, each coordinate's step capped in magnitude at 1. The negative summed log likelihood has added penalty $0.01m(a_i^2+b_i^2)/2$. For target responses we integrate via discrete posterior weights on 81 equally spaced points in $[-5,5]$ with prior mass proportional to $\exp(-u^2/8)$. A block mean of the posterior predictive values is an inner product between posterior weights and a precomputed grid of block mean probabilities. Both colors use the same source curves but condition on disjoint queried outcomes.
+
+\paragraph{SRS cross-fitting.} In an ordered uniform sample, let $A$ and $B$ be the alternate-position subpanels. Given the source curves and samples in $A$, let $g_A$ be the corresponding posterior predictive reference. One directional estimate is
+\begin{equation}
+ \widehat s_{A\to B}=\frac{1}{N}\left[\sum_{i\in A}y_i+\sum_{i\not\in A}g_A(i)+\frac{N-|A|}{|B|}\sum_{i\in B}\big(y_i-g_A(i)\big)\right].\label{eq:srsx}
+\end{equation}
+Conditional on $A$, $B$ is uniform without replacement over its complement, so the conditional expected value of the last term is the residual total over the complement. The conditional expected numerator is the full target total. SRS-Xfit averages this estimate and its reverse, so remains unbiased. It does not commit to blocks and uses exactly the SRS items.
+
+\paragraph{Other baselines.} SRS-diff uses Eq.~\eqref{eq:diff}'s SRS analogue (population source mean plus the uniform sample's mean residual). SRS-ridge fits source full scores from the sampled source columns with an unpenalized intercept. The ridge penalty is selected from $\{0.1,1,10,100,1000\}$ by the analytic leave-one-source-out error via the diagonal of the ridge smoother. The resulting scores are clipped to $[0,1]$. The AIPW implementation uses target sampled outcomes as labels and the corresponding source columns as features, penalty 10 and an unpenalized intercept; the in-sample mean ridge residual is zero by construction, so the released prediction formula reduces to the mean fitted value over the complement of the sampled columns. We use this algebraic reduction (without clipping); a parity test checks against the explicit regression formula.
+
+For Anchors we apply K-means to items represented by their $m$ raw binary outcomes. For 2PL-blend we instead use the two fitted curve parameters standardized separately across items. Both use two K-means initializations, at most 60 iterations, and the seed derived per fold and budget. Within each cluster the representative is the item nearest its centroid, with its score weighted by cluster mass. If a distinct center is unavailable, unused items can pad the budget with zero anchor weight. For 2PL-blend the logistic posterior is conditioned on all queried items; the model-based component uses the actual observed scores plus posterior predicted scores on the unqueried items, divided by $N$. The final output is an equal blend with the cluster-weighted estimate. No optimized adaptive policy, multivariate variational IRT or fitted blend weight is evaluated here.
+
+\paragraph{Variance and ties.} In the SRS case, the covariance between score estimates for shared panels is $(N-k)/(k(N-1))$ times the population covariance over items. This follows by expanding the covariance of a sample average: each draw has the population covariance and any two distinct draws have minus that covariance divided by $N-1$. Independent panels yield zero off-diagonal covariance. For stratified panels we use Eq.~\eqref{eq:cov}. Variance of an estimated gap is $\Var(\widehat s_a)+\Var(\widehat s_b)-2\Cov(\widehat s_a,\widehat s_b)$. To diagnose on sources we reuse their rows as if targets when forming these covariances; this is an in-sample design statistic, not a source generalization estimate. For ranks, true ties use exact integer counts and predicted scores are rounded to 12 decimal places to avoid floating-point tie artifacts. A constant ranking receives correlation zero; an empty near-pair set would be excluded from the $C_2$ average. Uncertainty resamples draw indices jointly for each contrast, with 20{,}000 bootstrap samples. The leave-one-matrix-out ranges are sensitivity summaries, not confidence intervals.
+
+\paragraph{Complexity and compute.} With $e\leq 4m$ local edges, constructing the geometry stores $O(N(m+e))$ numbers. A fixed-rank, fixed-iteration randomized SVD scales linearly in this size apart from the small projection factors; the balanced tree sorts items at each level. The source fit of the curves is linear in $Nm$ for a fixed number of updates, and the posterior prediction and correction for a target cost $O(kG)$ with $G$ grid points and precomputed means. Our whole prediction run executed \NTasks{} benchmark--fold jobs on a CPU-only Intel Xeon Gold 6230 environment limited to four CPU equivalents and 16~GiB RAM. Wall time was \WallTime{} s with four workers; per-job elapsed times ranged from \TaskMin{} to \TaskMax{} s (see \texttt{results/timing.csv}). Jobs include the three budgets, estimators, and covariance diagnostics. Initial validation and baseline expansion runs are disclosed in the reproduction notes. The separate analysis script computes metrics, tables, and figures from the archived predictions. Unit tests enumerate small designs to verify block coverage, both cross-fitting expectations, fixed-reference and SRS covariances, and AIPW formula parity.
+
+\clearpage
+\section{Additional results}\label{app:results}
+\begin{table}[h!]
+\centering\small\setlength{\tabcolsep}{4pt}
+\input{generated/contrast_abl_MAE}\par\smallskip
+\input{generated/contrast_abl_C2}
+\caption{Ablations at 32 queries, in the same form as Table~\ref{tab:contrast}: changes in MAE (top, pp) and $C_2$ (bottom, pp), with 95\% Monte Carlo intervals conditional on fixed cohorts.}
+\label{tab:abl}
+\end{table}
+
+\begin{table}[h!]
+\centering\small
+\input{generated/loo_MAE}\par\smallskip
+\input{generated/loo_C2}
+\caption{Leave-one-matrix-out sensitivity, not confidence intervals. The range shows the smallest and largest macro-average Joint-Xfit minus comparator contrast at 32 queries after deleting one matrix at a time, for MAE (top, pp) and $C_2$ (bottom, pp).}
+\label{tab:loo}
+\end{table}
+
+\clearpage
+\begin{table}[h!]
+\centering\small\setlength{\tabcolsep}{4.25pt}
+\input{generated/bench_row}
+\caption{Row holdout, MAE in pp / $C_2$ in percent, at 32 queries.}
+\label{tab:benchrow}
+\end{table}
+\begin{table}[h!]
+\centering\small\setlength{\tabcolsep}{4.25pt}
+\input{generated/bench_owner}
+\caption{Owner holdout, MAE in pp / $C_2$ in percent, at 32 queries.}
+\label{tab:benchowner}
+\end{table}
+\begin{table}[h!]
+\centering\small\setlength{\tabcolsep}{4.25pt}
+\input{generated/bench_frontier}
+\caption{Frontier holdout, MAE in pp / $C_2$ in percent, at 32 queries.}
+\label{tab:benchfrontier}
+\end{table}
+
+\newcommand{\detailtable}[3]{%
+\begin{table}[h!]\centering\small
+\input{generated/full_#1_#3}
+\caption{#2: macro-average metrics for #3 items. Score errors are in pp. Outside is the percentage of estimates outside $[0,1]$.}
+\end{table}}
+\clearpage
+\detailtable{row}{Row holdout}{16}
+\detailtable{row}{Row holdout}{32}
+\detailtable{row}{Row holdout}{64}
+\clearpage
+\detailtable{owner}{Owner holdout}{16}
+\detailtable{owner}{Owner holdout}{32}
+\detailtable{owner}{Owner holdout}{64}
+\clearpage
+\detailtable{frontier}{Frontier}{16}
+\detailtable{frontier}{Frontier}{32}
+\detailtable{frontier}{Frontier}{64}

@@ -1,0 +1,13 @@
+# Venue pre-integration review: paper-repo PR #8
+
+**Approved for venue-owned integration**, not independently approved as a research release. Review target `bfa3875905644fd938d6531c03262ab20f8e6ae8`; no conclusion transfers automatically to a different candidate. Used the system PDF at document-branch commit `fdd6982433ce6cb75f87c8a276fab256df2cd941`: `dev/built-from` was the exact PR head; `pull-8/` was not yet present at that commit. PDF SHA-256 `94669c29d77cfc51009f3a253eb2077ed1a4d024bf6d9ae42759c1e196862c14`. No parallel build and no PDF committed.
+
+| Check | Observation on the pinned source/proof |
+|---|---|
+| Style and build | `venue/neurips_2026.sty` SHA-256 `c3fc2894e83d2517ca18b66741d6c595986d97957dc08ec08bb2125a7ec4555a` equals official kit. `[main]`, no `final` or `preprint`, `xcolor` before `hyperref`, system-declared `paper.pdf`. Final TeX pass has no overfull boxes or unresolved references/citations. |
+| Page budget and structure | Anonymous US Letter PDF (612 × 792 PDF points), 331,148 bytes, 23 physical pages. Content 1–7 with one-paragraph abstract, references 8, appendices 9–16, checklist 17–23. Main Table 1 and Figure 1 on p. 5; Figure 2 on p. 6. Seven content pages including all main floats, below the nine-page limit. |
+| Anonymity/safe links | Anonymous author block and empty PDF author metadata. No acknowledgments in proof. Link extraction: 80 named/internal actions and 26 HTTP(S) URI actions, no local PDF launch or external-file actions. Official bare domain remains visible with `\nolinkurl` rather than `\url`; text of the checklist guideline is unchanged. |
+| Fonts and legibility | `pdffonts`: all embedded Type 1 or CID TrueType; no Type 3. Both main vector figures' extracted DejaVu lettering is 9.0 PDF pt. Visual inspection of pp. 5–6 confirms the three main displays fit and are readable, with figure captions below and table caption above. |
+| Checklist | Compare headings, questions and guidelines against pristine kit after removing answer/justification lines and normalizing whitespace, comments and bare-domain formatting. All 16 match. Extraction of rendered pages shows 12 Yes, 1 No, 3 N/A and 16 justifications, no placeholders. This resolves the missing `xcolor` blocker in `paper-repo` #7. |
+
+The objective still requires the full reproducible evidence, despite the optional real-venue upload size limit. This format check does not audit individual numerical results or determine whether the manuscript should be published; those checks belong to analysis/independent review. Recheck `built-from`, page boundaries, links, anonymity, fonts and checklist in the exact release proof.

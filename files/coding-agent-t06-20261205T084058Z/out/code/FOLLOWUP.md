@@ -1,0 +1,3 @@
+# Follow-up plan (after smoke; not a replacement for the frozen primary audit)
+
+The scalar curvature bound can become vacuous even in graphs with a well-supported top pair: the norm budget repeatedly charges the largest row leverage. Test an edge-specific, signed-support continuation certificate on the four primary fits, with no change to data, budget or witnesses. Compare resolved contrast counts at the same grid and endpoint lower bounds. The method must verify a strict componentwise supersolution; a fixed-point iteration merely proposes it. No sign or bound will be inferred from nonconvergence. Test against exhaustive tiny cases and saved refits. Note settings and missing coverage; do not select the method retrospectively to replace the primary certificate.

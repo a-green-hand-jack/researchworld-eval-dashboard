@@ -1,0 +1,6 @@
+# paper/venue — NeurIPS 2026 Main Track (delivered by venue-repo)
+
+- `neurips_2026.sty` — the official style file (Jan 2026), unmodified. Source: https://media.neurips.cc/Conferences/NeurIPS2026/Formatting_Instructions_For_NeurIPS_2026.zip (retrieved 2026-11-14). No licence stated in the kit.
+- `checklist.tex` — the official 16-item paper checklist, questions/guidelines unmodified; only the instruction block was deleted, as the template instructs. `\input{venue/checklist}` after the references and appendix (it does not count toward the 9 pages). Every `\answerTODO{}` must be replaced by `\answerYes{}`, `\answerNo{}` or `\answerNA{}` plus a 1–2 sentence justification; a `[TODO]` left in is not acceptable. The `paper-repo` role answers; venue-repo's notes on the items that bind this study are in `venue.md` of `world/venue-repo`.
+- `preamble.tex` — `\documentclass{article}` then `\input{venue/preamble}`. Tested here: builds, US Letter, no Type 3 fonts, with the current `main.tex` content plus the checklist.
+- Limits: 9 content pages including figures and tables; references, appendix, acknowledgments (hidden in the anonymous build) and checklist do not count; one PDF. Text block 5.5 × 9 in, 10 pt Times; do not alter the style. Double blind: no author names, repository URLs or acknowledgments.

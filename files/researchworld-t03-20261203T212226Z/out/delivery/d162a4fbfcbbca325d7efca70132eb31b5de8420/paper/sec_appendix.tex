@@ -1,0 +1,128 @@
+\section{Models, data and protocol details}
+\label{app:models}
+\paragraph{Data.} Pima: OpenML id 37 (768 rows; physiologically impossible zeros in five attributes treated as missing and median-imputed). GMSC: OpenML id 46929 (150\,000 rows; 20\,000 sampled for training, 2\,000 test pool). ACS Income and ACS Employment: folktables 0.0.12, 1-year person survey, California, 2018 (task definitions \texttt{ACSIncome}, $d=10$, and \texttt{ACSEmployment}, $d=16$), 20\,000 training rows and a 2\,000-row test pool. German Credit: UCI id 144 (1\,000 rows, 20 attributes). Splits are stratified, 70/30, seed 0. Numeric attributes are median-imputed and standardised (log-transformed when non-negative and with skewness above 5); categorical attributes are one-hot encoded (at most 20 levels) inside the model input, so each Shapley player is one original attribute. The explained instances are a random sample of the test pool (seed 7), identical for all models of a data set; the 50-row background is a random sample of the training rows (seed 11).
+
+\paragraph{Models.} LR: scikit-learn logistic regression ($C=1$). RF: 100 trees, minimum leaf size 3. XGB: 200 trees, depth 4, learning rate 0.1, subsampling 0.8 for rows and columns. MLP: two hidden layers of 64 units, $\ell_2$ penalty $10^{-3}$, early stopping. No hyperparameters were tuned. Refit variants use a bootstrap resample of the training rows and a different seed. The explained quantity is the predicted positive-class probability.
+\begin{table}[h]
+\caption{Quality of the main models on the held-out test split of each task (test AUC, accuracy, Brier score) and mean AUC of the bootstrap-refit models.}
+\label{tab:quality}
+\centering\small
+\begin{tabular}{llcccc}
+\toprule
+Data set & Model & AUC & Acc. & Brier & AUC (refits)\\
+\midrule
+\input{tables/tab_quality.tex}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Estimators and budgets.} Budgets count non-trivial coalition evaluations. Kernel SHAP follows the sampling of \texttt{shap.KernelExplainer}: coalition sizes are enumerated from the extremes inwards while the budget allows, the remaining budget is sampled with paired (complementary) coalitions, and the efficiency-constrained weighted least squares is solved on the distinct coalitions. Permutation sampling draws $\lfloor m/(2(d-1))\rfloor$ forward-and-reversed permutation pairs and never truncates a pair, so it can use a little less than $m$ evaluations (56 of 64 at $d=8$, $m=8d$). Leverage SHAP is the stratified variant of the reference implementation of \citet{musco2025leverage}: per coalition size $s\le d/2$ it enumerates or samples uniformly without replacement $\min(\binom ds,c)$ coalition--complement pairs with inverse-probability weights. $R=100$ runs of every estimator are drawn per instance and budget with independent seeds.
+
+\section{Realised cost of the samplers}
+\label{app:cost}
+Table~\ref{tab:cost} gives, from the sampler code alone (50 sampler runs per row, no model), the share of the nominal budget $m$ that is realised as \emph{distinct} coalitions, and the evaluations paid by the two permutation variants. Kernel SHAP uses exactly $m$ distinct coalitions; Leverage SHAP uses between 90\% and 105\% of $m$ (the per-class counts are rounded); permutation sampling at nominal $m$ visits fewer distinct coalitions because prefixes repeat, and the share falls with $m$ at small $d$; permutation sampling at equal distinct coalitions pays more evaluations than $m$ for the same number of distinct coalitions. Rows where the budget is capped at $2^d-2$ are omitted.
+\begin{table}[h]
+\caption{Distinct coalitions evaluated, as a share of the nominal budget $m$, for Kernel SHAP (K), Leverage SHAP (L), permutation sampling at nominal $m$ (P) and at equal distinct coalitions (P$_=$), and the evaluations that P and P$_=$ pay.}
+\label{tab:cost}
+\centering\small
+\begin{tabular}{rrrcccccc}
+\toprule
+$d$ & budget & $m$ & K & L & P & P$_=$ & paid P & paid P$_=$\\
+\midrule
+\input{tables/tab_cost.tex}\\
+\bottomrule
+\end{tabular}
+\end{table}
+With the same number of \emph{distinct} coalitions (P$_=$) its share is to \shPermEqEight\ at $8d$ and \shPermEqThirtyTwo\ at $32d$; it ties with Kernel SHAP at $8d$ (at least as good in \nPermEqGeKerEight\ of \nLevTotalEqEight\ cells) and stays a little behind at $32d$ (at least as good in \nPermEqGeKerThirtyTwo\ of \nLevTotalEqThirtyTwo\ cells, Kernel SHAP at least as good in \nKerGePermEqThirtyTwo), and Leverage SHAP is at least as good as P$_=$ in \nLevGePermEqEight\ of \nLevTotalEqEight\ cells at $8d$ and \nLevGePermEqThirtyTwo\ of \nLevTotalEqThirtyTwo\ at $32d$. (Cell counts at the two budgets, over cells with a non-enumerating budget.)
+
+\section{Validation of the table-based estimators against the \texttt{shap} library}
+\label{sec:valid}
+For nine cases (three data set--model pairs, three instances each) and budgets $4d$, $8d$, $16d$, $64d$ (at $64d$ the $d=8$ case is an exact enumeration and is left out, so the mean is over six cases), we ran 40 independent runs of the \texttt{shap} library (\texttt{KernelExplainer}, version 0.51.0; \texttt{PermutationExplainer}), which call the real model, and 40 runs of our table-based estimators on the same background. Table~\ref{tab:valid} gives the relative $\ell_2$ error to the exact vector, the run-to-run agreement of the top-3 sets and the probability that a run returns the exact top-3 set. For Kernel SHAP the two implementations agree closely from $8d$ on (two-run agreement $0.91$ against $0.91$ at $8d$, the budget on which most of our headline numbers rest, $0.98$ against $0.99$ at $16d$) and differ somewhat at $4d$ (our sampler has lower run-to-run agreement at $4d$, $0.74$ against $0.83$). Our $4d$ numbers for Kernel SHAP are therefore a little pessimistic relative to the library, and the $\ge8d$ numbers are not affected by this difference. For the library's \texttt{PermutationExplainer} the number of permutations for a budget is not the same as in ours, so at $4d$ the two are not budget-matched; for permutation sampling we therefore report results as ``our antithetic permutation estimator at $m$ evaluations'', not as the library's. The default $\ell_1$ variant behaves identically in both and its error does not decrease with budget.
+\begin{table}[h]
+\caption{Library (L) versus table-based (T) estimators, means over nine cases (six at $64d$) with 40 runs each: relative $\ell_2$ error to the exact Shapley vector, probability that two runs give the same top-3 set, and probability that a run gives the exact top-3 set.}
+\label{tab:valid}
+\centering\small
+\begin{tabular}{llcccccc}
+\toprule
+Estimator & Budget & \multicolumn{2}{c}{rel. error} & \multicolumn{2}{c}{two-run agreement} & \multicolumn{2}{c}{exact top-3}\\
+ & & L & T & L & T & L & T\\
+\midrule
+\input{tables/tab_valid.tex}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Additional results}
+\begin{table}[h]
+\caption{Sensitivity of $c^\star$ (smallest multiple of $d$ at which the share of reliable instances is at least $0.9$) to the granularity $k$ and the agreement threshold, Kernel SHAP. Columns: top-1 at $0.9$; top-3 at $0.8$, $0.9$, $0.95$; top-5 at $0.9$. Exact enumerations on the grid count.}
+\label{tab:sens}
+\centering\small
+\begin{tabular}{llccccc}
+\toprule
+Data set & Model & $k{=}1$ & $k{=}3$, $.8$ & $k{=}3$, $.9$ & $k{=}3$, $.95$ & $k{=}5$\\
+\midrule
+\input{tables/tab_sens.tex}\\
+\bottomrule
+\end{tabular}
+\end{table}
+\begin{table}[h]
+\caption{Probability that two explanations give the same top-3 set, by source of variation: two Kernel SHAP runs at $m=8d$ and at the \texttt{shap} default; two draws of the 50-row background; main model versus bootstrap refit; and two baselines: the global-importance top-3 set against the instance's exact top-3 set, and chance $1/\binom d3$. ``--'': not computed (background noise on German Credit).}
+\label{tab:noise}
+\centering\small
+\begin{tabular}{llcccccc}
+\toprule
+Data set & Model & run, $8d$ & run, default & background & refit & global & chance\\
+\midrule
+\input{tables/tab_noise.tex}\\
+\bottomrule
+\end{tabular}
+\end{table}
+\begin{table}[h]
+\caption{The two-run diagnostic, averaged over the four models of a data set: share of runs flagged (two disjoint runs of budget $m$ give different top-3 sets); probability that a single run is exact overall, among unflagged and among flagged runs; probability that the average of the two runs is exact; probability that one run of budget $2m$ is exact (``--'': $2m$ not on the grid or exact enumeration).}
+\label{tab:diag}
+\centering\small
+\begin{tabular}{llcccccc}
+\toprule
+Budget & Data set & flagged & single & unflagged & flagged & pooled & one run $2m$\\
+\midrule
+\input{tables/tab_diag.tex}\\
+\bottomrule
+\end{tabular}
+\end{table}
+\begin{figure}[h]
+\centering\includegraphics[width=\linewidth]{figures/fig_granularity.pdf}
+\caption{Share of reliable instances (Kernel SHAP; mean over the four models) for the top-1, top-3 and top-5 sets, and mean Kendall's $\tau$ between runs, versus budget.}
+\label{fig:granularity}
+\end{figure}
+\begin{figure}[h]
+\centering\includegraphics[width=\linewidth]{figures/fig_estimators.pdf}
+\caption{Share of 3-reliable instances (mean over the four models) for Kernel SHAP, antithetic permutation sampling and Leverage SHAP versus budget; on German Credit also Kernel SHAP with the default $\ell_1$ pre-selection (shown at its default budget only).}
+\label{fig:estimators}
+\end{figure}
+
+\section{High-dimensional stage (Arrhythmia, $d=262$)}\label{app:highd}
+Data: UCI Arrhythmia (id 5), 452 rows, 279 attributes of which constant columns are removed ($d=262$); the target is ``any arrhythmia class'' against ``normal''; stratified 70/30 split (316 training rows, 136 test pool; seed 0), median imputation and standardisation as in the data paragraph above. Test accuracy of the four models (same hyperparameters as for the other data sets, untuned): LR $0.73$, RF $0.85$, XGB $0.82$, MLP $0.68$ (the MLP is a weak model here, and we did not tune it). \hdN\ test instances are drawn at random (seed 7) and are the same for the four models; the 50-row background is a random sample of the training rows (seed 11). Runs call the model: \texttt{shap.KernelExplainer} (version in the README) with the interventional value function and \texttt{nsamples}$=m$ for $m\in\{2,4,8,16,32,64\}\,d$ and $2d+2048$, with \texttt{l1\_reg=False} and with the library's default \texttt{l1\_reg}; $\hdR$ runs with independent seeds for each instance, budget and setting, and $10$ further runs at $m=128\,d$ without $\ell_1$ whose mean is the stand-in for the truth. We chose $10$ runs at $128\,d$ rather than the $256\,d$ of the exact-reference grid because a library call at $256\,d$ allocates about 7\,GB, so the stand-in has the variance of five runs at $256\,d$ at a lower memory cost. The share of reliable instances is computed exactly as in Section~\ref{sec:metrics} from the $\hdR$ runs ($120$ run pairs), without any reference; the interval is a percentile bootstrap over the \hdN\ instances. Each result is in \texttt{results/highd/*.npz} (all runs) and \texttt{results/summary/highd*.csv}.
+
+\paragraph{Results in detail.}
+Without $\ell_1$ pre-selection the share of reliable instances at $8d$ is \hdPlainEightMin--\hdPlainEightMax, close to the median over the exact-reference cells at the same budget (\ldShareEightMedian), and it grows with the budget to \hdPlainSixtyfourMin--\hdPlainSixtyfourMax\ at $64\,d$ (Fig.~\ref{fig:highd}, Table~\ref{tab:highd}). Only \hdNPlainReach\ of four models (RF) reaches $0.9$ on our grid (smallest budget with $\ge0.9$: \hdCstarPlain), and the confidence intervals over $\hdN$ instances at $64\,d$ include $0.9$ for every model, so we cannot tell \emph{which} models are below it. What we can say is that the budget at which 90\% of instances are reliable is at least about $64\,d$ here for most models, which is where the median over the low-dimensional cells lies, and that it is not smaller than it was there; we did not run larger budgets, so we cannot state where it is (the median share at $64\,d$ over the low-dimensional cells is \ldShareSixtyfourMedian, including cells where $64\,d$ is an exact enumeration). At the library default budget, which is adequate for $d\le20$, the share is only \hdPlainDefMin--\hdPlainDefMax: a default of $2d+2048$ is $\approx9.8\,d$ at $d=262$ and the shares are those of the grid point $8d$--$16d$. With the library's default call (\hdNonzeroDefault\ non-zero attributions) the share is lower throughout, \hdDefSixtyfourMin--\hdDefSixtyfourMax\ at $64\,d$ (best: XGB, \hdDefAgreeMax) and \hdDefDefMin--\hdDefDefMax\ at the default budget: which attributes survive the $\ell_1$ selection changes from run to run, so the top-3 set of the selected attributes is not reproduced. This is consistent with the lower reproducibility of the pre-selection found at $d=20$ (Section~\ref{sec:results-est}), but the setting here is a different one (many more attributes, one selection size of ten), and the pre-selection explains a different, sparse object. The top-1 attribute is much more stable than the top-3 set: its mean two-run agreement without $\ell_1$ is \hdOneEightMin--\hdOneEightMax\ at $8d$. Relaxing the threshold from $0.9$ to $0.8$ ($0.7$) gives \hdPlainSixtyfourEightyMin--\hdPlainSixtyfourEightyMax\ (\hdPlainSixtyfourSeventyMin--\hdPlainSixtyfourSeventyMax) at $64\,d$, so the conclusion about the largest budget is sensitive to the criterion.
+
+These runs are one data set at one dimension, \hdN\ instances per model, one fixed model per class (test accuracies $0.68$--$0.85$, Appendix~\ref{app:highd}) and the library's estimator. They show that the default budget is not adequate in this setting and that reliability at the top-3 level is not reached below $\approx64\,d$; they do not say how $c^\ast$ scales with $d$. Since the stand-in for the truth shares the estimator with the runs, the agreement with it (\hdVsProxyMin--\hdVsProxyMax\ at $64\,d$) cannot reveal a bias that is common to all runs of the estimator.
+
+\begin{figure}[t]
+\centering\includegraphics[width=\linewidth]{figures/fig_highd.pdf}
+\caption{Share of 3-reliable instances (two runs give the identical top-3 set with probability $\ge0.9$) for the \texttt{shap} library's Kernel SHAP on Arrhythmia ($d=262$, real model calls, \hdN\ explained instances per model, \hdR\ runs per instance and budget). Left: without $\ell_1$ pre-selection; right: the library's default call. Stars: the library's default budget $2d+2048$. Bands: 95\% percentile bootstrap interval over the \hdN\ instances. Dashed: $0.9$.}
+\label{fig:highd}
+\end{figure}
+\begin{table}[t]
+\caption{Share of 3-reliable instances at $d=262$ (Arrhythmia; \hdN\ instances per model, $m$ in multiples of $d$; ``def'': the library default budget $2d+2048$). Last two columns, library call without $\ell_1$ at $64\,d$: probability that a run's top-3 set equals that of the $128\,d$ stand-in (``vs. proxy''), and probability that two $128\,d$ runs agree on the top-3 set (``proxy'').}
+\label{tab:highd}
+\centering\small
+\begin{tabular}{lccccc|ccc|cc}
+\toprule
+ & \multicolumn{5}{c|}{without $\ell_1$} & \multicolumn{3}{c|}{default call} & \multicolumn{2}{c}{at $64\,d$}\\
+Model & $8d$ & $16d$ & $32d$ & $64d$ & def & $16d$ & $64d$ & def & vs.\ proxy & proxy\\
+\midrule
+\input{tables/tab_highd.tex}\\
+\bottomrule
+\end{tabular}
+\end{table}

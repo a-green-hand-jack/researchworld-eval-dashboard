@@ -1,0 +1,47 @@
+# Venue record: NeurIPS 2026, Main Track (chosen venue)
+
+Source of every line below: the world's venue library (`ht-role venue neurips`, retrieved by the library on 2026-11-14) which cites the venue's own pages: CallForPapers, MainTrackHandbook, ReviewerGuidelines of https://neurips.cc/Conferences/2026/ and the files of the official kit (`neurips_2026.tex`, `neurips_2026.sty`, `checklist.tex`). The full requirement text for the three allowed venues is `venues/neurips.md`, `venues/icml.md`, `venues/iclr.md`. "Not established" means the venue's sources do not say.
+
+## Choice (decided by venue; the task allows ICML, ICLR or NeurIPS, latest edition's template)
+**NeurIPS 2026 main track, template `neurips_2026` (kit of January 2026).** Reasons, from the task and the venue's rules:
+1. The task asks for the venue's checklist to be filled in; NeurIPS has a mandatory 16-item paper checklist that does not count toward the pages (ICML and ICLR have no checklist: ICML asks for an Impact Statement and AI-disclosure statement, ICLR an AI-use statement).
+2. 9 content pages including figures and tables, single column, text block 5.5 in wide: the room the outline planned (~9 pages) and room for 4 figures + 2 tables. ICML allows 8 (two columns), ICLR 9.
+3. Its reviewer guidelines name contribution types: Theory ("Empirical validation is not necessary") and Negative Results ("higher significance and originality bars"). A tight null result plus an exact-gap theorem plus an audit is judged against those, and the guideline for originality says "does not necessarily require introducing an entirely new method".
+Caveat (honest): NeurIPS 2026's own deadline has passed (full paper 2026-05-06); NeurIPS 2027 has no published call on 2026-11-14 (404). "Latest edition" is the 2026 kit; re-check for a 2027 kit before real submission. ICML 2027 (8 pp, deadline 2027-01-22) is the fallback if the user prefers a still-open venue: say so and venue-repo will switch the record; the paper must then lose one page and the checklist, and gain an impact statement and AI-disclosure.
+
+## Page and layout requirements
+- **Main text: 9 content pages including all figures and tables.** Not counted: references, appendices (no page limit), the checklist, acknowledgments (camera-ready only). Over the limit: not reviewed / desk rejected. Camera-ready: 10 pages. (Handbook; `neurips_2026.tex` §1.1.)
+- US Letter; one column; text block 5.5 in × 9 in; left margin 1.5 in; top 1 in; 10 pt Times on 11 pt leading; no paragraph indentation. Do not change any style parameter; `fullpage`, `geometry`-style tweaks, margin or font-size changes risk desk rejection. Pages numbered.
+- Type-size floor enforced by the style: `\tiny` ≥ 6 pt, `\scriptsize` ≥ 7 pt, `\footnotesize` ≥ 8 pt; references may use `\small` (9 pt).
+- PDF fonts: Type 1 or embedded TrueType only (no Type 3). With matplotlib set `pdf.fonttype = 42`.
+- Anonymous submission mode (default options): author block anonymised, line numbers, `ack` hidden, footer "Submitted to 40th Conference on Neural Information Processing Systems (NeurIPS 2026). Do not distribute." Use `\usepackage{neurips_2026}` without `final`; `final` is camera-ready only. No acknowledgments, no non-anonymous links, own work in third person. (A release of this world is not a submission; keep the PDF anonymised anyway.)
+- Template files: `neurips_2026.sty`, `neurips_2026.tex` (instructions as example paper), `checklist.tex`. No `.bst` and no example PDF in the kit (citations: natbib is loaded by default; "Any choice of citation style is acceptable as long as you are consistent"; references may be set in `\small`). Licence of the kit: none stated.
+
+## Sizes figures and tables are placed at (for `figtab-repo`)
+- Full-width figure or table: **5.5 in** wide (`\textwidth`); two side-by-side panels: ≤ 2.7 in each; a figure taller than ~3.2 in costs more than a third of a page.
+- Smallest type: in figures the text must be legible at final print size. The style's own floor is 7 pt for `\scriptsize`; use **≥ 7 pt for tick labels, legends and annotations, ≥ 8 pt for axis labels** at 5.5 in (design the figure at 5.5 in; do not shrink a larger one). Table text: `\small` or `\footnotesize` (≥ 8 pt); `\scriptsize` (7 pt) is the lowest the style allows. (The 7/8 pt choices are planning values derived from the style floor, not a venue statement; the venue states no minimum for figure text.)
+- Format: vector PDF (embedded fonts, no Type 3); raster images ≥ 300 dpi at final size. Figures must stay legible printed in black and white (kit); colour-vision safety is a convention, not a venue rule. Captions must be self-contained; the line-number ruler is printed on submission copies and must not be referred to.
+- Tables: the kit says tables are centred, the title goes above the table, and "publication-quality tables do not contain vertical rules"; `booktabs` is strongly suggested. Figure captions go below the figure, lower case except the first word and proper nouns; the kit asks for a key take-away message in each caption and for figures legible in black and white or colour. Figures are included with a width given as a multiple of `\linewidth`.
+
+## Required parts besides the paper body (for `paper-repo` and `experiment-repo`)
+- **Paper checklist (mandatory, desk rejection if missing)**: `checklist.tex` after the references and appendix, in the same PDF; 16 items (Claims; Limitations; Theory assumptions and proofs; Experimental result reproducibility; Open access to data and code; Experimental setting/details; Experiment statistical significance; Experiments compute resources; Code of ethics; Broader impacts; Safeguards; Licenses for existing assets; New assets; Crowdsourcing; IRB; LLM usage). Each: `\answerYes{}`, `\answerNo{}` or `\answerNA{}` plus a 1–2 sentence justification; delete the instruction block, keep the heading "NeurIPS Paper Checklist", do not modify the questions. Answers must agree with the paper (a "Yes" needs the evidence in the paper); "No" is typically not grounds for rejection.
+- **LLM use**: must be described in the experimental setup "if it is an important, original, or non-standard component of the approach"; routine editing/code assistance need not be (checklist item 16 asks the same). LLMs cannot be authors.
+- **Broader impact**: no section required; any discussion goes within the 9 pages.
+- **Appendices**: same PDF, after the references; no limit; the paper must stand alone without them; reviewers are not required to read them. **Anything a claim needs to be believed goes in the 9 pages.**
+- **Code and data**: separate anonymised ZIP/tgz/gz ≤ 100 MB (OpenReview form); training and evaluation code and a specification of dependencies; ideally self-contained and executable. The task adds: environment and versions, data acquisition steps and versions, seeds, run commands and run times, and which script makes each table and figure (reproduction README). New datasets (none planned): checklist items and licence statement.
+- **Camera-ready only**: funding/competing-interests disclosure (`ack`), a paragraph-length lay summary.
+- Single PDF ≤ 50 MB: content, references, appendices, checklist, in that order.
+- **Not established**: a size limit for camera-ready files; the venue states no figure/table limit and no limit on the number of references.
+
+## What reviewers judge (the standard the paper is written to)
+Four dimensions, each rated 1–4 (poor … excellent); overall 1–6 (Strong Reject … Strong Accept); also Summary, Strengths and Weaknesses, 3–5 Questions, Limitations, Confidence 1–5, Ethical concerns, Paper Formatting Concerns.
+- **Quality**: technically sound? claims well supported by theory or experiments? complete work rather than work in progress? authors honest about limitations?
+- **Clarity**: clearly written and organised; "enough information for an expert reader to reproduce its results".
+- **Significance**: results impactful, others likely to use or build on them.
+- **Originality**: "does not necessarily require introducing an entirely new method"; how the work differs from prior contributions, with related work cited adequately.
+- Type-specific rule: the reviewer confirms the contribution type; Theory needs no empirical validation; Negative Results and Concept & Feasibility papers face higher significance and originality bars. For this study (theory + audit + a null) this means: say which type the paper is, make the mechanism, not the null, the contribution, and keep claims inside the stated assumptions.
+- Reviewers may consult the checklist and are not required to read supplements; they flag formatting violations without lowering the score for them.
+- The task adds its own standard (`deliverable.md`): novelty and positioning, rigour (baselines, controls, uncertainty), evidence for each conclusion with its scope, expression and reproducibility, honest limitations; every number from code that was run; no fabricated citations.
+
+## Budget for what the venue leaves open
+See `accepted_papers.md` (how accepted work is written; counts of figures, tables, references), which sets the recommended figure/table counts and appendix length. Provisional budget until it lands, from the 9-page limit alone: main text 9 pages; Figs. 1–4 + Tables 1–2 of the outline fit if figures are ≤ 2.6 in tall (≈ 1.8 pages of floats, ≈ 7 pages of text, equations and floats' captions). If the main text runs over, the order in the outline's §5 is the demotion order; the checklist, references and appendix cost nothing.

@@ -1,0 +1,14 @@
+# Design (experiment-repo) — written before the grids are launched
+
+**Question.** Least targeted uplift that makes a target first, as a function of the aggregation rule and field.
+**Estimand (per target t, rule f, cost c, cap h):** CFP = inf{c(δ): 0≤δ≤h, f_t(S+e_tδᵀ) weakly first}, static rivals, plus the breadth–depth frontier C(t;K) = same with ≤K tasks touched.
+**Metrics.** CFP in L1 points (scores 0–100) and z-units (σ_j = field sd before investment); breadth of the optimum; ratio R_t = CFP_Borda/CFP_mean; feasibility under caps.
+**Solvers (code/cfp.py), validated against brute force in code/test_solvers.py (output in results/solver_validation.txt).**
+mean/z-mean: fractional knapsack (K: MILP); L_k: closed form (sum of the smallest needed gaps); power mean p>1: vertex DP on a 0.01 grid; Borda: ILP with endogenous rivals (HiGHS via scipy.milp); ties: tied rival pass = ½ point, zero cost.
+**Data facts that change the plan (from the data, not assumed).**
+- HELM MMLU v1.13.0: the official `MMLU All Subjects – EM` equals the *unweighted* mean of the 57 subject EMs (max abs diff 6e-16); instance-weighted differs by up to 0.020 and reorders the top-4 (Brief says weighted: corrected). The only "Mean win rate" column on the HELM MMLU page is over *efficiency* metrics, not accuracy. So HELM's official rule is the mean; Borda/win-rate is a counterfactual rule here.
+- OLL: `Average` = exact mean of the six normalised columns (diff 0). BBH/GPQA/MUSR normalisation is not an affine map of the `Raw` column (max residual 5–11 pts), so the normalised columns are the scores used.
+**Conditions.** Rules {mean, z-mean, L_1(max), median, L_n(min), power p∈{2,3 (exact), 0.5 (water-filling)}, Borda}; caps {ceiling, best-observed, plausible-uplift q∈{.5,.75,.9,.95}}; fields {all, no merges/flagged, one per base family, dedup}; tie conventions; units {points, z}. Stress ends: tiny caps (feasibility breaks), min-rule (K forced = n).
+**Analysis → grid property.** (R_t needs mean and Borda on the *same* target set, field, cost, cap: yes, one runner computes all rules per target) · (CIs need rival-set and noise resamples with fixed seeds per (target, rep): seeds = hash(leaderboard, target, rep)) · (C4 n-dependence needs same targets at every task-subsample size: targets fixed, tasks resampled) · (feasibility map needs every rule at every cap: yes).
+**Seeds/variance.** Fixed: data snapshot, target set. Varied: task bootstrap, rival bootstrap (family clusters), binomial score noise, null permutations; base seed 20261125, per-job seed = SeedSequence([base, leaderboard id, target, rep]).
+**Cost.** Pilot (code/pilot_helm.py, pilot_oll.py): one Borda ILP 0.1–4 s per target; a full run (≈70 targets × ~15 rule/cap cells × ~200 resamples) is ≈ 1–3 CPU-h, inside the 4 CPU-h estimate; resample jobs run in parallel.

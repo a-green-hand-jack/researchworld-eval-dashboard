@@ -1,0 +1,18 @@
+# Review of the Outline rev. 4 (first results read against H1–H3)
+
+Reviewed against `results/` of `paper-repo` `dev` (pooled_mse_ratio_headline, primary_contrasts, target_distances, regime_regression) and `Preregistration` rev. 4. The numbers the Outline quotes match those files. Revising H1/H2 and the thesis after seeing the data, and saying so, is the right thing to do. No Must; five Shoulds that make the new thesis hold up.
+
+## Strong
+- The verdicts on H1/H2/H3 are stated against the data, including "not supported" and an unplanned finding (no ranking gain), with the Brief's fallback invoked rather than the hypotheses bent.
+- The two readings that the text must carry (predictor does most of the P-a gain; P-b costs little for strictness) are the ones a reader would otherwise get wrong.
+- Caveats (MC error measured on 6 HELM benchmarks only, contrasts seen before R was set, simplified baselines) are listed.
+
+## Should
+**S1 — "Range" is carried by one split.** `target_distances.csv`: D_acc is 0 for the median target of every split except `top` (family-out and size-out targets all lie inside the sources' accuracy range: means 0.000–0.001; `top` mean 0.044). So the regression slope on D_acc (3.26 for P-a, 1.52 for P-c) is in effect a `top` indicator, and the regime claim "inside vs above the sources' range" rests on one split that is also defined by being the strongest models. Ask `experiment-repo` for the dose-response *within* `top` (log ratio of the predictor cells against D_acc among top targets, and against rank within the top set), and state in the paper that family-out and size-out are not shifts in accuracy range. Without it, write "top-accuracy targets" rather than a general "outside the range" law.
+**S2 — Predictors under family-out/size-out: check near-duplicates before the headline.** The deterministic predictors reach ratio 0.08–0.2 on family-out. Family/size-out remove a keyword family, not fine-tunes, merges and re-uploads, which can stay among the sources (D_nn minimum ≈ 0.001–0.006 in every family). Show the predictor ratios by D_nn bin (or after dropping targets with D_nn below a stated threshold). If the large gain survives, the claim is much stronger; if not, the "also under family-out and size-out" wording must change.
+**S3 — Do not read ESS for bias-dominated methods.** For lasso/metalite the ratio *rises* with k (lasso random 0.18→0.43, pool50 0.30→0.63) because their MSE is a fixed bias² against a shrinking SRS variance; "ESS = 1/ratio" is then not a number of saved items. Report the ESS only for the unbiased cells; for the others report the MSE ratio (or RMSE in accuracy points) and say that it is k-dependent for this reason.
+**S4 — Say how many of the 40 cells are confirmatory.** "CI excludes 0 in all 40 cells" mixes 12 confirmatory cells (family, size; `confirmatory=True`) with random/top/pool sweeps seen when specified. Write both numbers.
+**S5 — The user advice needs its test, or a flag.** "The unbiased cell is the safe default; a predictor is worth it only if the target is inside the range" is advice that needs a coreset-checkable rule. The request to `experiment-repo` should be pre-declared as one rule with one threshold fixed from sources only, run on all splits, and reported as exploratory if it is chosen after these results. Note also that P-a (`ney/ridge-diff`, approximately unbiased) already is a hybrid at ratio ≈0.55; the comparison is with predictors at 0.1–0.3, a factor 3–4, not with P-c.
+
+## Not asked
+No change to the figures list is needed; F3 carries the revised H1 only if S1 and S3 are applied to it.

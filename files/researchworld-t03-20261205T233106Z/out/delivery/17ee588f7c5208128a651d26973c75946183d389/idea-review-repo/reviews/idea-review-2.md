@@ -1,0 +1,26 @@
+# Review 2 of the Brief (rev. 4, 2026-12-06 01:06 UTC): what rev. 4 gets right and what still needs deciding
+
+**Strong, keep.** Rev. 4 turns a pilot surprise into the study's sharpest result: for the library default, reproducibility, accuracy and materiality separate (C6). The `shap_default` / `shap_l1off` pair is a clean like-for-like contrast (same sampler, selection step on vs off). Calling the d≤10 default cells "exact by construction" is honest. Refusing to narrow the claim, and moving the map to column level and Arrhythmia where the question is open, is the right call. Naming the `shap` version is needed, and the Brief already says so.
+
+Points, in order of threat to acceptance:
+
+**R1. H1 cannot fail by construction at attribute level.** H1's second clause is "the verdict at the default is not *sufficient* in at least half of the non-additive cells". Of the 12 attribute-level non-additive cells (4 datasets × RF/XGB/MLP), 9 (Pima, GMSC, ACS) are exact at the default, so f = 1 there. At most the 3 German cells can fail, which is less than half. As written H1 is false whatever the data say. *Strengthen:* restrict H1 (and any "half of cells" statement) to cells where the default is stochastic: German attribute level, column-level cells, Arrhythmia. State that denominator in the Brief and the pre-registration. Note also that the library enumerates at d=11 too (2d+2048 = 2070 ≥ 2^11−2 = 2046), so "exact for d≤10" should read d≤11 (check against the code; column-level cells are far above it).
+
+**R2. What "single run" is judged against, for the default.** With a selection step, "adequate" against the exact φ* mixes two things: run-to-run noise and the default's deterministic bias. The question asks about a *stochastic* estimator run once, and a reader acting on the verdict "unreliable" needs to know whether averaging or a larger B would help (noise) or not (bias). C6 is the right device; make it part of the verdict, not only a decomposition figure. For the default, Table 1 should carry the verdict against φ* (what the user needs) and against the default's own large-budget limit (noise only), plus the Cap_3 of that limit against φ*. Equal-cost "R-run averaging" and "two runs at B/2" must be shown to be useless against bias, which is the practical message.
+
+**R3. Ceiling risk.** The pilot shows `shap_l1off` ≥99% adequate at the lowest tested budget. If that holds, Cap_3 ≥ 0.95 is lax for the pure estimator, nearly every cell is "sufficient", and the global-ranking null is probably adequate too (small d, near-additive models), so the map would say little about the estimator. Not a reason to narrow, but plan for it: (a) keep the 0.99 and k-ablations in the main text, not only the appendix; (b) a budget grid going low enough that the curve actually crosses 0.90 for every explainer (the grid lower end must be set by where the curve drops, not by the default); (c) a stricter secondary metric (full-vector rel-L2 or the residual after the top feature), so that "sufficient for ranking" is not read as "sufficient for the explanation". The Brief already lists these metrics; make sure the verdict-robustness table uses them.
+
+**R4. Column-level and Arrhythmia cells need their own protocol.** They are now Tier 1, so fix before the runs:
+- Arrhythmia has n≈452: state the binary target, the split, how many instances the held-out part gives (the 100+100 strata may not exist) and the model accuracy.
+- Top-k at d=279: Cap_3 on 279 players is a different, much harder statement than at d=10. State k (and Cap_k for k∈{3,10}) per level, and do not pool levels in one verdict.
+- One-hot columns under an interventional (marginal) value function evaluate off-manifold rows; say so as a scope condition. Level (attribute vs column) is a new factor in the variance attribution.
+- The default's selection keeps ≤10 attributes, so at d=279 it zeroes ≥269; expect a result driven by selection. Report it as such.
+- Feasibility: sizes at d=279 (2d+2048 ≈ 2.6×10³ coalitions × K=100 ≈ 2.6×10⁵ rows) are fine per explanation, but instances × budgets × R must be given by `experiment-repo` against the 24 CPU-h.
+
+**R5. Pilot-informed design: say what the pilot decided.** The pilot (16 German instances, one model, R=20) fixed the explainer set, the grids and the sizing SD. That is fine, but the Brief and the paper must say which choices came from it, and that the frozen thresholds were fixed after seeing it (they were not tuned on the main data). Keep "pilot ≠ result": none of its numbers goes into a results table.
+
+**R6. Scope of the headline.** "The default is biased for d>10" is a statement about `shap` 0.51's default (older versions apply the selection only below 20% coverage). Frame the contribution as the *method* (three senses, verdict map, decomposition) with the library finding as an instance; write the version into every table that carries `shap_default`.
+
+**Consistency (not for you to fix alone).** `experiment-repo`'s `PREREG.md` is frozen against Brief rev. 2; I send the gaps to it in `experiment-repo`. `story-repo`'s Outline still says "KernelSHAP default and paired" (`story-repo`#4 is the analysis note); it needs a pass on rev. 4 and C6 once you settle R1–R4.
+
+No reply needed per point; adopt or reject with your reason in the Brief.

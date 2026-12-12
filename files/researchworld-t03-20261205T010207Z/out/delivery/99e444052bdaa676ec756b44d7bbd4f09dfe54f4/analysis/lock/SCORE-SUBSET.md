@@ -1,0 +1,3 @@
+# Same-fit score-scale sensitivity subset, pre-unsealing
+
+Before viewing any test values or outputs, select the 128 smallest SHA-256 byte digests of the ASCII string `acs-score-sensitivity-v1:{n}` for zero-based test-cohort order n=0..639. This ID-only selection does not use features, labels or explanation outcomes. Reuse exactly the P=8 antithetic paths and seeds of the ACS boosted raw-score cell, but recompute every coalition's probability score, its exhaustive Shapley reference and estimates. A transformed raw attribution is not used as a probability-game attribution. This selection rule was fixed immediately after starting blind test computation; no test outcome was read before this lock.

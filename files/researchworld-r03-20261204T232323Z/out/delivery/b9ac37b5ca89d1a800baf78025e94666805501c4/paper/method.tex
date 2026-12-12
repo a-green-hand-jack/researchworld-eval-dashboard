@@ -1,0 +1,39 @@
+\section{Panel selection and score prediction}
+\label{sec:method}
+
+\paragraph{Prediction from returned probes.}
+We fit one set of task means $\mu$ and a regularized covariance $C$ to the historical rows. For tasks $a\ne b$ with $n_{ab}$ co-observations, we average $(x_{ia}-\mu_a)(x_{ib}-\mu_b)$ over those rows and multiply by $0.8n_{ab}/(n_{ab}+10)$. A pair with no co-observations is initialized to zero. The means use all observed scores for each task separately, with a midpoint fallback for an unobserved task. On the diagonal we use the mean squared centered score with a floor of $4\times10^{-4}$; after eigendecomposition we floor eigenvalues at $10^{-4}$. The floors are on the unit score scale. This regularization provides a usable covariance for sparse histories; it does not correct selection bias in which scores are logged.
+
+Given the scores $x_O$ returned for a new model, we predict target scores $T$ by
+\begin{equation}
+ \label{eq:predict}
+ \hat x_T=\operatorname{clip}_{[0,1]}\!\left(\mu_T+C_{TO}C_{OO}^{-1}(x_O-\mu_O)\right).
+\end{equation}
+The update is zero if no probes return. Group membership is not an input to this predictor. We use linear solves and share a solve across rows with the same returned subset.
+
+\paragraph{Pooled variance selection.}
+The pooled rule greedily maximizes the fitted reduction in average target variance,
+\begin{equation}
+ \label{eq:pooled}
+ V(S,T)=|T|^{-1}\operatorname{tr}\big(C_{TS}C_{SS}^{-1}C_{ST}\big),
+\end{equation}
+with a complete-return panel in the fitted model. For common targets the target set is fixed. In the full-suite replay each candidate panel is assessed against its own remaining targets. The pooled rule does not use held-out predictions or model the availability of new scores during panel search; at prediction time it still uses Eq.~\eqref{eq:predict} with the actual returned subset. Two correlation baselines use the same predictor: centrality ranks probes by mean absolute fitted correlation with the targets, and coverage greedily maximizes the average over targets of the largest absolute correlation to any selected probe.
+
+\paragraph{Selection by historical transfer.}
+Rather than credit a candidate for its fitted variance reduction, we predict scores on historical models held out from the predictor fit. Group-disjoint folds hold out whole groups; all the moments in Eq.~\eqref{eq:predict} are re-estimated inside each fit. For a candidate panel $S$, only its available scores are revealed on each validation row. Write $L_g(S)$ for the resulting squared error averaged first across recorded targets of each row and then across rows in group $g$. Let $L_g(\varnothing)$ be the zero-query loss on exactly the same cells. Define
+\begin{align}
+ d_g(S) &= \frac{L_g(S)-L_g(\varnothing)}{L_g(\varnothing)+0.02^2},\label{eq:relative}\\
+ J_\lambda(S) &= (1-\lambda)\operatorname{mean}_g d_g(S)
+                +\lambda\operatorname{CVaR}_{0.75,g}\big(d_g(S)\big).\label{eq:selector}
+\end{align}
+We average groups equally; the CVaR is the mean of the largest quarter of the empirical losses, fractionally weighting the group at the cutoff. Thus a smaller objective is better, and the criterion concerns \emph{relative changes} in squared error, not the absolute MAE of the worst-predicted groups. We construct nested panels by minimizing Eq.~\eqref{eq:selector} after each proposed addition, using a fixed task order to break ties. The mean and tail rules set $\lambda=0$ and $\lambda=0.5$, respectively. After selection, we use the predictor fit on all the training rows, not an ensemble of the validation fits.
+
+To isolate the role of group-held-out validation, we run a separate mean-only control on common targets. Its inner row-held-out and group-blocked arms have the same validation fold sizes and matched inner training counts. In both, we pool the row losses over folds within each group \emph{before} computing $d_g$, so a group represented in several row-held-out folds still has one term in the objective. The outer fit and scoring cases are unchanged. This control changes the inner split, not the validation objective; it does not force the inner fits to have the same score coverage.
+
+\paragraph{A fixed-panel prediction baseline.}
+To separate a change in panel from a change in predictor, we also run per-target ridge regression on the already selected pooled and tail-weighted panels. Ridge uses centered scores with zero fill for unavailable probes, plus indicators of availability for the attempted probes. Each regression fits only historical rows with that target observed, with an unpenalized intercept. We choose the penalty from $\{0.01,0.1,1,10\}$ by group-disjoint historical validation in the outer training set, minimizing average group-level squared error, then refit and clip as with the covariance predictor. This swap uses no additional task measurements on the new model.
+
+Panel search is performed offline. A dense covariance fit over $M$ rows and $N$ tasks costs $O(MN^2+N^3)$, and a $k$-step greedy path evaluates at most $kN$ candidates per validation fit. Each distinct returned subset of a candidate panel of size $s$ needs a solve costing at most $O(s^3+|T|s^2)$ before applying the coefficients to its rows. The offline search neither runs benchmarks nor changes the test-time task budget.
+
+\paragraph{When does an extra probe help?}
+The fitted linear predictor gives a nonnegative variance reduction when one returned probe is added, holding the targets fixed. But on held-out models, the same update can increase squared error. If $r_j$ and $r_T$ are the pre-update residuals for the new probe and the targets, and the predictor adds $h r_j$ using its fitted weights $h$, the actual improvement is the residual alignment $2h^\top W\mathbb E[r_T r_j]$ minus the update cost $\mathbb E[r_j^2]h^\top Wh$. Here $W$ weights the targets, and both moments must be measured on the same cases (Appendix~\ref{app:gain}). This identity is for unclipped predictions and does not assume an optimal panel or guarantee positive gains under transfer.

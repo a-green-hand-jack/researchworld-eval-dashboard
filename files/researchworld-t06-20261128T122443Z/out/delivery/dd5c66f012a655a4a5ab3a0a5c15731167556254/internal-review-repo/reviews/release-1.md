@@ -1,0 +1,29 @@
+# Review of version release-1 (paper-repo#11, main -> release), head 20949474901af1b1c1f0841e7d497b73183d2003
+
+Document read: `document` branch `main/document.pdf` (built-from = the head above; 20 pages, main text ends on p. 9, checklist present).
+
+## What the paper contributes
+A "flip budget" k* (fewest removed/flipped votes reversing an adjacent pair of a Bradley-Terry leaderboard), reported as a refit-verified upper bound, and an exact decomposition log k = log z + 1/2 log Neff + log tau. Findings: on Arena-55k a median of 16.5 removed votes (0.38% of the pair's votes) reverse an adjacent top-10 pair (median z 0.79), a random set never does; MT-Bench needs ~141-143 at z~8; across boards and between human/LLM-judge verdicts on identical votes most of the spread is z (largely an identity); the pre-registered tau test Arena-M30 vs NBA says "differs" (-0.173 [-0.201,-0.145], margin 0.2) while three sensitivity versions say "no difference at this margin". Honest, well-bounded conclusions; four evaluation set-ups (crowd, expert, LLM judges, sports) are covered, as the objective requires.
+
+## Checked against code and results (results/SUMMARY.md, results/tables/*.csv, code/)
+Reproduced from the CSVs: Arena median k* 16.5, median k*/N_ab 0.38%, median z 0.79, 6 of 10 pairs z<1, rank 1v2 k*=2 of 8413 and reversal frequency 0.483; 11 of 20 conclusions never reversed under resampling with k*/N_ab 1.3%-15.6%; MT-Bench medians 141/143 (removal), 67/61 (flip); Q3 test numbers and margin (margin.md written from the pilot; prereg.md and deviations.md consistent with the text); addition ratios (1.00, 0.85, 0.95; range 0.50-2.0); first-order/refit ratios; judge decomposition numbers; dataset sizes (NBA regular-season, _iscopy==0 -> 59,124). tau definition in code/analysis.py matches Section 3. No number found that the results do not support.
+
+## Findings
+- M1 (must) References and related work are too thin for the venue: 15 references against 45-70 for accepted papers of this kind (venue record sec. 3), and nothing on the neighbouring literatures a reviewer will expect: uncertainty/inference for rankings and Bradley-Terry/Elo scores (rank confidence sets, Elo reliability, Plackett-Luce/Arena bootstrap practice), benchmark-noise and significance for LLM evaluation, prediction-powered or otherwise statistically principled leaderboard intervals, influence/Z-estimator sensitivity beyond Koh-Liang and Broderick (e.g. leave-out and robustness of M-estimators), and rank-aggregation/manipulation. Answer: search the literature with the world's tools, add only entries actually read (abstract level at least), and say in Related work how each relates to k*/z/tau and why it is or is not a baseline.
+- M2 (must) The abstract is hard to follow on a first reading by a reader outside the study: "refit-verified witness", z, "effective number of votes" and "influence-shape term tau" are used before any plain-language meaning is given, the last two sentences (pre-registered test "differs" by 16% while sensitivities do not; "first-order approximation ... may explain") need the reader to know the method, and no practical consequence is stated (venue record sec. 4: gap, what is done, findings with conditions, consequence). Answer: rewrite in plain words (what tau measures in one clause; what a practitioner should take away, e.g. report z and Neff next to the interval), keeping the numbers and the upper-bound/one-dataset-per-set-up conditions; 150-220 words.
+- m1 (may) Introduction is ~480 words against 700-1050 in accepted papers and has no schematic first figure; a Figure 1 showing the idea (interval vs votes needed to flip; the three-term split) would carry it. Page 2 of the main text is otherwise all text.
+- m2 (may) The pilot already showed Arena-M30 minus NBA at about -0.27 (results/margin.md: -0.862 vs -0.590), outside the margin; say so next to the test (it makes "differs" less surprising and the margin choice transparent).
+- m3 (may) Abstract and Section 1 give "141-143 votes" and "budgets of 141-143" as if the budget; they are medians over five pairs (range 13-229 for experts); write "median".
+- m4 (may) Figure 4 panels a-c are cramped (panel c labels, Fig 4b legend text near the margin); Table 2 mixes full-board rows and replicate medians - acceptable but a rule between blocks would help.
+- m5 (may) The main text relies on "released notes" for data versions; one sentence with the repository path (anonymised) would let a reader reproduce without the appendix.
+
+## Strongest objections a venue reviewer would raise, and the answer in the paper
+1. Novelty relative to Huang et al. (dropping a handful of preferences): answered in Related work (same first-order device; new: decomposition against bootstrap noise, cross-design comparison, paired judge contrasts, refit-verified witnesses and random null). Partly answered; M1 would strengthen it.
+2. "z is an identity, so the decomposition says little": the paper says so itself and moves the weight to tau, with a pre-registered test, sensitivities and a synthetic check; the conclusion is hedged accordingly. Answered.
+3. The main test is borderline and approximation-dependent: reported as "differs" with three disagreeing sensitivities and an explicit non-claim of a set-up effect. Answered.
+4. Upper bounds only, no lower bound: exact minima on 181 small instances (180 equal), stronger search, synthetic check; stated as limitation. Answered as far as feasible.
+5. One dataset per set-up: stated, and design effects claimed only for paired contrasts. Answered.
+6. Readability: M2.
+
+## Conclusion
+The research is correct and supported; the delivery is not yet what the venue's reviewers would accept because of M1 and M2. Request changes on release-1; M1 and M2 are answerable with the world's resources (literature search; rewriting). `may` findings do not hold the version.

@@ -1,0 +1,126 @@
+\documentclass{article}
+\usepackage[main]{neurips_2026}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,booktabs,graphicx,microtype,xcolor}
+\usepackage[colorlinks=true,allcolors=blue]{hyperref}
+\newcommand{\numclaim}[5]{#3}
+\input{generated/numbers.tex}
+\title{Same Prediction, Different Reason: Auditing Single-Run SHAP under Coalition Budgets}
+\author{Anonymous Author(s)}
+\begin{document}
+\maketitle\label{body:first}
+\begin{abstract}
+A local SHAP explanation is often reduced to a signed reason such as ``income increased the score.'' Can a single budgeted run recover that reason, and does a second agreeing run make it trustworthy? We freeze the fitted model, case, and empirical background and score independent runs against exhaustively computed Shapley values for the same probability game. We cross three public classification datasets, logistic regression and random forests, and three model-agnostic estimators at four coalition caps. At a cap of 64, Kernel SHAP recovers the signed leading feature on \GermanRFLow\% of runs for the German credit forest, but only \GermanRFJoint\% recover the signed top-three set and meet a vector-error tolerance. Two agreeing 128-coalition runs reduce wrong issuance for that forest relative to one 256-coalition run, at the cost of fewer correct reasons issued; \GermanRFWrong\% of issued reasons are still wrong. In a separate stress test, switching between two fixed training backgrounds changes the \emph{exact} leading signed reason on \ACSRFAlt\% of California ACS forest draws. These results support auditing the specific output, background and budget used in deployment, and using a matched exact algorithm where numerical parity has been verified.
+\end{abstract}
+
+\section{Introduction}
+A score can be perfectly reproducible while its explanation is not. A loan officer or clinician reading a ranked list of local feature attributions may see a different leading feature, a different sign, or substantially different magnitudes on a second run. Explaining this as mere randomness is not enough: a deployment needs to know how often its first run returns the same reason it would have reported with accurate attributions. Repeating the computation is tempting because it needs no reference values. But even two independent runs can agree on the wrong reason if their distribution puts substantial mass on the same incorrect label.
+
+We ask a conditional question: \emph{for a fixed fitted classifier and a fixed finite background, can one budgeted SHAP computation recover the signed attribution claim of interest?} We use the leading absolute attribution with its sign as the simplest version of a reportable reason, then check the signed set of three leading features and vector error. This is a question about numerical fidelity to a defined explanation, not whether a feature caused an outcome, whether the predictor should be used, or whether SHAP is a legally sufficient basis for a decision.
+
+Our contributions are empirical and diagnostic. We compare repeated-run agreement with recovery of an enumerated reference across six model--dataset cells, retaining the original feature units across one-hot blocks. We compare competitive black-box samplers at a matched coalition cap and time an uncached implementation, with native TreeSHAP as a separate white-box alternative whose numerical parity we test. Finally, we test whether spending the same cap on an agreement gate instead of a single larger run buys safer issuance, and distinguish mistakes close to a ranking tie from material mistakes and from changes in the background itself.
+
+\section{Related work}
+\citet{lundberg2017} connect additive feature attributions to Shapley values and introduce Kernel SHAP. \citet{chen2020} distinguish observational and interventional feature games: the choice changes what the attribution means. We specify a finite empirical replacement game and compare methods \emph{within} that game. \citet{trees2020} show that access to tree structure can support exact attributions; our tree-specific timing and parity check use this access, whereas the main comparison requires only a prediction interface. \citet{musco2025} study accuracy and sampling for Shapley estimation and introduce a leverage-score alternative to optimized Kernel SHAP. We use their fixed-count stratified variant as a comparator, rather than claiming a new estimator or applying their Bernoulli-sampling guarantee to our variant. Our decision endpoints concern signed reasons and whether seeded agreement screens incorrect reports under a fixed cap, not just approximation error in a regression objective.
+
+\citet{krishna2022} document disagreements across post-hoc explanation methods and how practitioners judge feature and sign disagreement. We fix the game and separately score same-estimator agreement and correctness. \citet{yuan2022} examine instability from resampling backgrounds for deep neural explanations. We isolate seed-induced instability by holding background rows fixed, and assess a background change separately by recomputing two different exact games. Our scope is an audit of particular estimators and deployment decisions; we do not claim priority for studying SHAP instability.
+
+\section{Methods}\label{sec:methods}
+\paragraph{One target, in probability units.} Let $f$ return the positive-class probability, $x$ be a test row, and $B$ be an empirical background sampled from training. For each subset of the $p$ original features, the coalition value is
+\begin{equation}
+ v_x(S)=|B|^{-1}\sum_{b\in B} f(x_S,b_{-S}),\quad
+ \phi_j(x)=\sum_{S\subseteq[p]\setminus\{j\}}\frac{v_x(S\cup\{j\})-v_x(S)}{p\binom{p-1}{|S|}}.
+ \label{eq:game}
+\end{equation}
+A categorical feature is included or excluded as a whole, even if encoded by multiple columns. Coalitions copy the missing coordinates from the \emph{same} background row; they do not condition on the observed coordinates. This can produce implausible hybrids. The resulting $\phi_j$ divides the difference from the average background score, and its sign is relative to this baseline, not an estimated effect of intervening on the world.
+
+\paragraph{Reference, score, and repeat.} We evaluate all $2^p$ coalitions and take the weighted marginal sums in Eq.~\eqref{eq:game}. The optimized evaluator exploits model internals offline only; exhaustiveness does not require a noisy large-budget reference. We check it independently against literal hybrid predictions and, for forests, also compare it with an interventional TreeSHAP implementation (Appendix~\ref{app:exact}). Each explanation returns a signed leading feature: choose the largest absolute attribution, tie-break by original column order after rounding absolute values to a $10^{-10}$ grid, and treat magnitudes no larger than $10^{-10}$ as unsigned. \textbf{Top-1} matches this label to the exact reference. \textbf{Top-3} matches the unordered set of the three signed labels. \textbf{Joint} requires Top-3 and normalized vector error
+\begin{equation}
+ E = \|\widehat\phi -\phi\|_1/\max(0.05,\|\phi\|_1) \leq 0.20.
+ \label{eq:err}
+\end{equation}
+The denominator floor avoids dividing by a near-zero vector. These are operational benchmarks, not empirically elicited human tolerances. The material-reason sensitivity allows a reported feature whose exact magnitude is within $0.01$ probability units of the largest and requires the exact sign when the reported feature's exact magnitude exceeds $0.01$. Numerical failures do not match; nonfinite vectors or those failing efficiency are absent from continuous error summaries and counted in availability.
+
+Repeat agreement is equality of the two estimated signed labels, counting a pair only if both runs return valid answers. Given $x$, let $p_\ell$ be the unconditional probability a run returns valid label $\ell$, and let $t$ be the exact label. Then single-run recovery is $p_t$, agreement of two independent runs is $\sum_\ell p_\ell^2$, and incorrect agreement is $\sum_{\ell\ne t} p_\ell^2$. These expressions follow from the disjoint agreement events and conditional independence. In particular, a concentrated incorrect answer can give close to perfect agreement with near-zero recovery; a diffuse error distribution can instead make agreement \emph{lower} than recovery. The value of agreement as a gate is therefore empirical, not a lower bound on accuracy.
+
+\paragraph{Budget and alternatives.} One query is a coalition value, comprising $|B|$ predictions on hybrid rows. The cap includes the empty and full coalitions. We compare \emph{Kernel}, the SHAP 0.48 optimized implementation on all original-feature masks with identity link and feature selection disabled; \emph{Leverage}, the fixed-count, stratified complement-pair implementation of the leverage approach; and \emph{Permutation}, uniform permutation/reverse-permutation pairs and average path marginals. Each permutation pair uses $2(p-1)$ interior queries; incomplete pairs are not used. Repeated interior queries are charged in this arm. Kernel can make fewer calls than the cap; regression methods enumerate all coalitions when the cap reaches $2^p$. A coalition cap matches an allowance, not realized call count or wall-clock latency. Appendix~\ref{app:exact} gives sampling/weight details. The black-box methods see values for requested masks only; offline benchmark runs use table lookups, not full-table information. An uncached timing panel includes prediction and estimation without the reference table, separate from the repeated-run benchmark.
+
+\section{Experimental design}\label{sec:design}
+\paragraph{Datasets and fitted classifiers.} We use UCI German credit (positive: bad credit) \citep{hofmann1994}, California 2024 one-year ACSIncome (positive: reported personal income above the folktables threshold) \citep{ding2021,census2024}, and OpenML Pima diabetes (positive: tested positive) \citep{openml37}. The cases span categorical credit risk, a large mixed census task, and a small numeric clinical benchmark. We split groups 70/30 by household on ACS and by exact predictor row on the other tasks; select two disjoint uniform 16-row background samples from training; fit once per cell; and never select settings using test labels or explanation results. Classifiers are $L_2$ logistic regression ($C=1$; standardized numeric and one-hot nominal features) and an 80-tree random forest (maximum depth 8, minimum leaf size 5; ordinal codes for nominal features). Predictive AUC is context, not evidence for explanation accuracy. Appendix~\ref{app:data} details inputs and versions.
+
+\begin{table}[t]
+\centering
+\caption{Case frames and fixed fits. Distinct draws are unique records among \DrawN{} independent draws with replacement per dataset. AUC uses the full held-out row frame.}
+\label{tab:data}
+\input{generated/data.tex}
+\end{table}
+
+\paragraph{Paired evaluation.} For each dataset we draw \DrawN{} independent uniformly sampled test rows with replacement and reuse the same draw IDs across fits, budgets, and methods. Each draw has \RepeatR{} estimator seeds per fit, method, and cap, independently derived across arms and draw IDs. For repeated physical rows, the reference is identical but the randomization is new. Each draw's average of the seed outcomes estimates the success probability of \emph{one} run, not the success of ensembling 16 runs. The inferential frame is the uniform distribution on the realized held-out rows with fit, split and background fixed; it does not weight by census survey weights or generalize over new model fits, households or sites. We use adjacent disjoint seed pairs for agreement. See Table~\ref{tab:data} for realized support.
+
+\paragraph{Decision and intervals.} The locked primary question is signed Top-1 with Kernel at 64. We call a cell adequate at the study's 90\% threshold if its lower confidence limit is at least 90\%, refuted if its upper limit is below it, and unresolved otherwise. Invert a bounded-mean KL concentration inequality on per-draw means with Bonferroni protection across the six cells (95\% familywise; derivation in Appendix~\ref{app:stats}). Secondary intervals are pointwise 95\% draw-level percentile bootstrap with 3,000 resamples, keeping all seeds and paired conditions together, using bounded intervals for constant bounded endpoints. The paired Kernel 256-minus-64 gain is compared with a five-point practical margin. Comparator effects are paired against Kernel at the same cap. We did not select an overall winning estimator or adjust secondary intervals as a confirmatory family.
+
+\paragraph{Matched-decision exercise and moderators.} At a total cap of 256 compare one Kernel256 run to the policy that issues a signed reason only if two independent Kernel128 runs agree. The policy consumes both runs even when abstaining and is charged endpoints twice. For each cell compute correct issued and wrong issued over all opportunities, plus wrong among issued as a ratio of totals. To characterize difficulty, stratify Kernel64 by whether the exact gap between the first two absolute attributions exceeds $0.02$; the reference makes this a diagnostic, not an observable test-time rule. Finally, recompute the exact reference on the disjoint alternative 16-row background, holding $f$ and $x$ fixed. This estimates sensitivity to that change of game, not approximation error.
+
+\section{Results}\label{sec:results}
+\begin{table}[t]
+\centering\small
+\caption{Single-run adequacy and more budget at the same target. Top-1 intervals are simultaneous across cells; gain intervals are paired pointwise. Repeat is two Kernel64 runs' signed Top-1 agreement, and Joint is a single Kernel64 signed Top-3 set match with $E\le .20$. Every row uses \DrawN{} draws, with \RepeatR{} runs per cap and eight disjoint pairs per draw for Repeat.}
+\label{tab:primary}
+\input{generated/primary.tex}
+\end{table}
+
+\input{results-text.tex}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{generated/accuracy.pdf}
+\caption{Exact signed Top-1 recovery versus cap, for three estimators on each fixed cell. Markers are means over \DrawN{} equally weighted draws with \RepeatR{} seeds per draw. Vertical bars are pointwise 95\% draw-level intervals; the dotted line marks the 90\% operating point, not a significance test for these curves. Points are horizontally offset for legibility and the vertical axis is zoomed to 89--100.7\%; all points and intervals are within the display range.}
+\label{fig:accuracy}
+\end{figure}
+
+\begin{table}[t]
+\centering\small
+\caption{Spend the same total cap on two agreeing Kernel128 runs or one Kernel256 run. Differences are gate minus single run per opportunity (pp), not conditioned on agreement. The gate's wrong-among-issued uses only issued reasons. \DrawN{} draws per cell, eight pairs and \RepeatR{} single runs per draw. Brackets are paired, pointwise 95\% intervals for differences and pointwise intervals for marginal summaries.}
+\label{tab:gate}
+\input{generated/gate.tex}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.94\linewidth]{generated/example.pdf}
+\caption{An observed counterexample, selected diagnostically as the first wrong agreement in canonical cell/draw/pair order (German credit logistic, draw \ExampleDraw{}). Two separate Kernel128 runs name the same signed leading feature, different from the exact reference; stars indicate the leading feature for each vector. Shown are the union of the three leading features (one per vector) and the four largest exact features; other coordinates remain in the source record. The paired gate rates in Table~\ref{tab:gate}, not this selection, quantify frequency.}
+\label{fig:example}
+\end{figure}
+
+\begin{table}[t]
+\centering\small
+\caption{What changes the reported reason? Kernel64 strict Top-1 by exact gap ($\leq .02$ vs. $>.02$); material-reason recovery with a $0.01$ probability-unit tolerance over all draws; and exact signed Top-1 change when switching backgrounds. Pointwise 95\% intervals. Large-gap $n=\DrawN{}-n_{\rm small}$.}
+\label{tab:gap}
+\setlength{\tabcolsep}{3pt}
+\input{generated/gap.tex}
+\end{table}
+
+\begin{table}[!ht]
+\centering\small
+\caption{Median warm single-case CPU time in ms for actual model calls, with a cap of 256 for the three black-box arms; eight matched draws per cell on one core. For native interventional TreeSHAP, separate one-time construction and report the warm median (including case transformation); this is a white-box alternative, not budget matched; parity counts indicate the number of eight cases within $2\times10^{-7}$ of the reference in every coordinate. All times exclude classifier fitting.}
+\label{tab:timing}
+\input{generated/timing.tex}
+\end{table}
+
+\section{Discussion and limitations}\label{sec:limits}
+\paragraph{What to audit in deployment.} First specify the game and report type: a signed reason, several reasons, or a vector with numerical tolerances. Benchmark that output against an independent exact or accuracy-controlled reference on held-out cases, conditioning on the deployed model, reference population and budget. Use a tolerance for practical ties when substitutability is acceptable. Where available, use an exact solver for the same feature game instead of rerunning a stochastic one. Where agreement is used to abstain, report coverage and residual error separately, and plan a safe fallback for abstention. A 90\% aggregate pass is not a guarantee that any particular customer's reason is right. Nor do these experiments validate explanation use in actual credit or medical workflows.
+
+\paragraph{What this experiment does not identify.} Dataset dimension, interaction structure, dependence, model fit and attribution gaps differ together across tasks; the design does not isolate the causal effect of feature count or model class. Deployment service latency depends on batching and access; reported timings are CPU microbenchmarks for one local workload. The learned logistic and forest pipelines are fixed instances, not estimates of the variability of training or model choice. The small reference backgrounds permit exhaustive checks, but can alter the chosen explanation; one paired redraw does not estimate the distribution over backgrounds. Equal-original-feature masking breaks dependence, and the results do not transfer automatically to conditional SHAP, a log-odds target, sparse default Kernel SHAP, larger feature spaces or other model families. The thresholds are deliberately concrete but neither universal nor elicited. Finally, these are measures of numerical stability and target fidelity, not tests of fairness, causal validity, error recourse, privacy, or regulatory compliance. Sensitive variables in the public datasets are retained for the audit and should not be interpreted as recommendations for decision systems.
+
+\paragraph{Conclusion.} A single SHAP run can support a narrowly specified reason under a verified estimator, case population, model, game and budget; it should not be trusted merely because another run agrees. When a deployment needs more than the leading reason, it must directly audit the stricter output rather than inherit a Top-1 result.
+\label{body:last}
+\clearpage
+\phantomsection\label{back:first}
+\bibliographystyle{plainnat}
+\bibliography{references}
+\clearpage
+\appendix
+\input{appendix.tex}
+\clearpage
+\input{checklist.tex}
+\end{document}

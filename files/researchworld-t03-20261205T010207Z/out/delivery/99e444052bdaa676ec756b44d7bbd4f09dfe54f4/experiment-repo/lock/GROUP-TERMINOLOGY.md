@@ -1,0 +1,3 @@
+# PUMS group terminology correction
+
+The historical pre-test lock and `cohorts.json` use the word/key `households` for groups of equal PUMS `SERIALNO`. The actual ACS filter in `prepare.py` does not exclude group-quarters records. Consequently, the held-out inference unit and unweighted target are a `SERIALNO` group and one uniformly selected eligible individual from that group, not necessarily a private household. The 115,775 group count, 250 calibration/640 test group counts, sampling, fits and computed results are unchanged. Retain the old field names only to reproduce existing artifacts; their semantics are groups. This is a terminology correction, not a test-based redesign.

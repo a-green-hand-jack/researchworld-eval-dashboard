@@ -1,0 +1,1 @@
+for m in lr gbdt; do for s in 0 1 2; do ./run.sh --dataset acsemp --model $m --mseed $s --n 100 --R 20 --explainers kernel,permutation,unbiased,leverage --budgets 32,128,520,1040,2080,4160 --tag v1; done; done

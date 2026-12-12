@@ -1,0 +1,14 @@
+# MT-Bench matched exposure feasibility (ingest check, not the study)
+
+Source: pinned Hugging Face commit `f7d2896d2cc5d80f8b55c2bbc722613555233c25`, split paths obtained from its fixed `data/` tree:
+
+- `data/human-00000-of-00001-25f4910818759289.parquet`, SHA-256 `4877bc46a40929f4082c3c79593700fb897b1d6c7f4c473032694a01322f5769`.
+- `data/gpt4_pair-00000-of-00001-c0b431264a82ddc0.parquet`, SHA-256 `57068327ffb5f8fddb15fedbbfe40b26fe862da2326331e5cf64a42320a00e71` (both parquet files downloaded under ignored `data/`, digests measured).
+
+The `winner` field is expressed relative to `model_a` and `model_b`: `model_a`, `model_b`, or `tie`, plus GPT-4 `tie (inconsistent)`. If sorting endpoints, recode `y` accordingly. Humans include `expert_` and `author_` identifiers; `gpt4_pair` is a single adjudicated label policy. `question_id` and `turn` are integer fields. Conversations are lists of `{role, content}` records ordered by message time, stored in the oriented `conversation_a`/`conversation_b` columns.
+
+Feasibility check from the two full files: all 2,400 GPT-4 rows have unique `(question_id, turn, min(model_a,model_b), max(model_a,model_b))` keys; 3,355 human rows cover 1,814 keys, all present in GPT-4. For every human row, I attached the stored conversations to model name, sorted by that model name, converted each message to a sorted tuple of key/value pairs, and compared the resulting pair of message tuples with its GPT-4 key. All 3,355 matched exactly without printing or releasing conversation text. This confirms the same answer content is available for the fixed-exposure comparison, not merely matching model names. The experiment's ingest should reproduce these checks and supply the final audit counts. Only schema/schedule feasibility checks were run in the idea repo; there are no claim-supporting ranking estimates here.
+
+## Arithmetic-oracle feasibility
+
+From the same fixed files, count unordered distinct-model dyads before fitting. Native GPT-4 has exactly 160 rows for each of the 15 dyads: all contrasts satisfy the exact balance condition. The 1,814 matched cells have 99–146 rows per dyad, and no contrast has exactly identical counts against all third models. Filtering published position-inconsistency cells from both matched streams leaves the schedule unbalanced. Only four question × turn blocks at common exposure contain all 15 pairs, so exact arithmetic on real matched labels is better powered by predeclared equal-count per-dyad thinning than by retaining only complete blocks. Thinning to the minimum matched count retains 1,485 of the original 1,814 cells without using the preference values to pick cells; the final run should recompute these counts, record the sampled IDs/seeds, and keep the full unthinned common schedule primary. No ranking or sensitivity direction follows from the schedule inspection.

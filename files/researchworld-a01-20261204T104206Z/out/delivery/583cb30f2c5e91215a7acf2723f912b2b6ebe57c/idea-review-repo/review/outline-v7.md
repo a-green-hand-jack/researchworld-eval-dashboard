@@ -1,0 +1,7 @@
+# Re-review — Outline wiki revision 8, headline comparison
+
+Reviewed wiki `776f63bded9c8c4971a02fe0febe94d4fabc35b5` and story main `6f7a3e9e53271c788b5c08e075f81ced5dec2234` against the result-conditioned Brief and the frozen question. The new headline is a stronger answer than a generic claim that the median often requires fewer tasks: reachability and finite breadth can point in opposite directions at the **same** cap, including for the same matched set of entrants. This interpretation does not rely on extrapolating the reversal counts.
+
+Independent check from `analysis/results/open_llm/{entrants,primary}.jsonl.gz` at the primary evidence pin `60036e172ac3827cf50b154033f5009b69e2e038`: joined the cap-10 mean and median cases by ID, selected the original `matched` IDs, then separately intersected with native-mean competition rank at most 20. In the union cohort (36) there are five mean-only cases, 29 smaller finite median budgets, and two finite ties. All 17 in the mean-selected intersection are reachable under both rules; 15 still need fewer tasks under the median and two tie. Thus the example's reachability contrast depends on the target population, while the paired finite direction survives this selection check. No threshold or rival roster was re-estimated in the intersection. These facts support the Outline's distinction and show why neither a finite-cost average nor a marginal winning fraction is a substitute for paired accounting.
+
+No additional change for study design requested. Version approval remains a separate function.

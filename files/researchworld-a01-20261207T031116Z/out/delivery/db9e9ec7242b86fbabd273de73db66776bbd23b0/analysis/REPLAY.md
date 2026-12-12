@@ -1,0 +1,15 @@
+# Recipient-copy replay receipt
+
+The analysis delivery was independently recomputed **from a clean Paper repository checkout**, rather than compared against a copy of the producer's transient files. The main replay used paper `dev` commit `856ce13249fbcbbd7caca96433b939cd2781af2e`. `git lfs pull --include='analysis/**'` materialized the result tables; `git lfs fsck` exited 0. The only inputs outside the checkout were the four cached, SHA-256-pinned public objects described in [README.md](README.md), the declared Python environment, and a new output directory. The managed CPU container had no network access. No paper PDF or exhibit rebuild is claimed here.
+
+## Commands and verdicts
+
+| Check | Exit | Scope |
+|---|---:|---|
+| `python3 analysis/reproduce.py --cache CACHE --out FRESH --compare analysis/results` | 0 | Resource job `job-a90d353b3d`; full source parsing, exact solver fixtures, all 22 panel builds and their independent replay, both uniform controls and their draw-ledger checks, both precision boundary audits, and fixed-ID sensitivity joins. Exact inventory+SHA-256 agreement on **132** result files, no missing/extra files. |
+| `python3 analysis/full_breadth.py --cache CACHE --results FRESH --out FRESH_SECONDARY` and `diff -r analysis/secondary FRESH_SECONDARY` | 0 | Clean checkout of paper `a9048aeae07ac2588ee7e87bf57221c1d1f523d1`, using the newly rebuilt primary census. Exact agreement on three secondary files (case ledger, transition/crossed-gap summary and manifest); no change to the primary plan. |
+| `git diff 856ce13249fbcbbd7caca96433b939cd2781af2e a9048aeae07ac2588ee7e87bf57221c1d1f523d1 -- analysis/results` | 0, empty diff | The exact planned outputs verified in the managed job are the same ones in the later recipient copy. |
+
+The complete primary-and-sensitivity [replay stdout](receipts/full-replay.stdout) records the per-panel timings and independent counts. Its SHA-256 is `f60a15b6f6ba44723892067d232925e74992d2925dbad94044be3fa754de4f0a`. The validator rechecked 1,372,782 keyed target–cap–rule cases across the 22 panels, including both endpoints where planned. These are repeated computational keys across budgets/scenarios, not independent model observations. The controls independently checked 948 HELM and 54,900 OLL target–budget–rule keys; the scope join accounted for 110,751 scenario/pair/ID membership records. The post-results diagnostic separately checked 18,292 own-gap decisions across the two fixed OLL breadths, with zero disagreements.
+
+The single-threaded offline full replay took 9m58s elapsed, 594.320 CPU seconds (user + system). The per-panel producer logs show a largest peak RSS of 257,044 KiB; the scoped primary measurements are in [PRIMARY.md](PRIMARY.md). This timing covers all independent tests and offline comparisons but excludes acquiring dependencies/source objects and the separate exploratory check. The main CLI uses Python 3.11.2 and the exact versions in `requirements.txt`. All results and conclusions retain the finite-snapshot scope described in [SCOPE.md](SCOPE.md).

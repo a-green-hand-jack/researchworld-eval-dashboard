@@ -1,0 +1,170 @@
+\documentclass{article}
+\usepackage[main]{neurips_2026}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,amsthm,booktabs,graphicx,xcolor,hyperref,cleveref}
+\newtheorem{proposition}{Proposition}
+\newcommand{\claimnum}[2]{#2}
+\newcommand{\numstat}[1]{\csname stat:#1\endcsname}
+\input{generated/numbers}
+\title{Leave-One-Out Residual Correction for Few-Item LLM Benchmarking}
+\author{Anonymous Authors}
+\begin{document}
+\maketitle
+\begin{abstract}
+To estimate an LLM's full-benchmark accuracy from a few responses, an evaluator can use item-level results from previously evaluated models. A common approach predicts the target model's missing responses and reuses the observed responses to correct the prediction, even though these same responses fit the predictor. We propose \emph{JACK}, a deleted-residual estimator: each queried response corrects a prediction fitted without that response. With uniform sampling within fixed strata, JACK is exactly design-unbiased for each fixed target response vector, even if the source-based predictor is wrong. We use a single ridge factorization rather than performing a separate fit per deletion. In matched-budget replays on \numstat{benchmarks} binary benchmark matrices, \input{abstract_result} Our results distinguish a finite-sample guarantee about score bias from the empirical questions of absolute error and rank recovery.
+\end{abstract}
+
+\section{Introduction}
+A benchmark score is expensive to measure repeatedly when every model checkpoint, decoding setting, or prompt variant must answer every item. But a new evaluation often starts with a response archive: models that have already answered the same questions. Which use of this archive buys the most accuracy per target-model query? Random sampling is simple and unbiased for a fixed model, but noisy at small budgets. Selecting a compact deterministic panel and fitting a source-trained predictor can reduce noise, but it can miss systematic differences between the target and source models. This distinction matters most when an archive is least representative, for example when every source has a lower score than the models being evaluated.
+
+We study a middle ground: randomize which items are queried, use the archive to predict responses at unqueried items, and correct the prediction using queried outcomes. The challenge is that an item outcome used to fit a predictor is not a clean test of that predictor. Rather than dedicate part of the query budget to an audit set, we delete each queried item from the fit used to predict it and average the resulting corrections. The estimator still uses exactly the same number of queries. Its guarantee conditions on the full, fixed target response vector and the source archive; randomness comes only from selecting items. It does not assume shared model abilities, independent item responses, or even a correctly specified predictor.
+
+We make three contributions. First, we give the finite-population estimator and a single-factorization ridge implementation using mean features of unqueried items, rather than imputing an entire score matrix. Second, we separate response reuse from item selection by comparing held-out and in-sample residuals on identical panels, for both uniform sampling and source-difficulty stratification. Third, we measure errors and rank recovery on the same replay blocks under random-row holdouts, repository-namespace holdouts, and a retrospective score-frontier stress test. Our principal comparison is with same-sample Ridge-AIPW, not with an uninformed sample mean. \input{intro_result}
+
+\section{Related work}
+\paragraph{Static panels and prediction.}
+\citet{vivek2024anchor} select representative instances by clustering source response profiles and use cluster weights to estimate benchmark scores. Their original study uses class confidence; we adapt the representation to binary correctness. \citet{polo2024tiny} use response or IRT embeddings to construct anchors and interpolate between an anchor score and item-response-theory (IRT) imputation. \citet{kipnis2025meta} select items using IRT information and reconstruct scores with generalized additive models. These methods seek efficient representation or latent-ability measurement; our primary acquisition rule is a probability sample with known inclusion probabilities. We compare to binary anchor and IRT variants but do not claim to reproduce the released tiny benchmarks or metabench.
+\paragraph{Imputation and distribution shift.}
+\citet{pacchiardi2024instances} learn to predict item-level success on unseen instances using intrinsic instance features and a target model's responses to a reference panel. \citet{li2025active} use learned acquisition policies that can choose items adaptively. Neither text features nor adaptive querying are needed here. Closest to our work, \citet{zhang2025prediction} compare a range of benchmark prediction methods, identify random-panel regression and Ridge-AIPW as strong references, and test extrapolation using held-out high-scoring models. We use their public archive, random-ridge and same-sample Ridge-AIPW as baselines, and a related score-based stress test. Our contribution is to identify and remove in-sample residual reuse at a fixed query budget, to implement the resulting estimator efficiently, and to test whether this specific change matters beyond its design guarantee. We do not claim novelty for probability sampling, ridge regression, or the general use of residual correction.
+
+\section{Method}
+\label{sec:method}
+\paragraph{Setup.}
+The archive has $M$ source models and $N$ benchmark items. Item $j$ is represented by its binary source-response vector $x_j\in\{0,1\}^M$. Write $y_j$ for the target response and $\theta=N^{-1}\sum_j y_j$ for its full archive accuracy. Partition the item universe into fixed strata $U_1,\ldots,U_H$ with $N_h=|U_h|$. Draw $k_h\geq 1$ items $S_h$ uniformly without replacement within each stratum, independently across strata, and query $S=\bigcup_h S_h$ with $|S|=b$. The uniform variant sets $H=1$; the stratified variant orders items by mean source correctness, breaking ties by archive item index, and uses \numstat{strata} nearly equal strata. Allocation is proportional with largest-remainder rounding. No target responses enter this design. \Cref{fig:flow} shows where target outcomes are visible.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{generated/flow.pdf}
+\caption{Information available for one replay. A given acquisition panel is fixed before any target responses are read. JACK and same-sample AIPW see the same queried responses; the full target row is used only for scoring on a fixed partition. The frontier partition itself is defined retrospectively by the scoring harness.}
+\label{fig:flow}
+\end{figure}
+
+\paragraph{Fixed and fitted residual correction.}
+For a fixed prediction vector $m$ constructed without the sampled target responses, the usual difference estimate of a stratum total is $\sum_{j\in U_h}m_j+N_h k_h^{-1}\sum_{i\in S_h}(y_i-m_i)$. Its difference from truth has expectation zero by uniform sampling; the residuals, not the original responses, determine its variance. We test a fixed $m_j$ equal to mean source correctness. Same-sample AIPW replaces $m$ by $\hat m$ fitted on $S$ by regressing observed target responses on $x_i$. After dividing the sum of stratum totals by $N$, this is
+\begin{equation}\label{eq:aipw}
+\widehat\theta_{\mathrm{in}}=\sum_{h=1}^H\frac{N_h}{N}\left[\bar y_{S_h}+\left(1-\frac{k_h}{N_h}\right)\left(\overline{\hat m}_{U_h\setminus S_h}-\overline{\hat m}_{S_h}\right)\right].
+\end{equation}
+Terms with a full stratum are interpreted as its observed average. At $H=1$ this is the benchmark Ridge-AIPW of \citet{zhang2025prediction}; the dependence between $S$ and $\hat m$ means a fixed-prediction unbiasedness argument does not apply. With an intercept and $H=1$, the training residuals even sum to zero, so the estimate is exactly the mean of the observed responses and the imputed remainder, weighted by their sizes.
+
+\paragraph{JACK: a deleted residual for each queried item.}
+For $i\in S_h$, keep the responses $S\setminus\{i\}$ to fit a predictor $\hat m^{(-i)}$. For stratum $h$ the known total is $\sum_{j\in S_h\setminus\{i\}}y_j$; add predictions for the remaining items and extrapolate the single deleted residual to that remainder. Averaging these estimates over the $k_h$ choices and dividing the total by $N$ gives
+\begin{equation}\label{eq:jack}
+\widehat\theta_{\mathrm{JACK}}=\sum_{h=1}^H \frac{N_h}{N}\left[\bar y_{S_h}+\left(1-\frac{k_h}{N_h}\right)\frac{1}{k_h}\sum_{i\in S_h}
+\left(\overline{\hat m^{(-i)}}_{U_h\setminus S_h}-\hat m^{(-i)}_i\right)\right].
+\end{equation}
+No extra item is queried. In particular, $i$ is put back into the \emph{unknown} part of the stratum when making the prediction, not removed from the target. The remaining $k_h-1$ acquired outcomes enter exactly.
+
+\begin{proposition}[Finite-population design unbiasedness]\label{prop:unbiased}
+Fix the source archive and the entire target response vector. For each stratum, draw a simple random sample of fixed nonzero size independently of the other strata. When deleting $i$, require that the predictor use only $S\setminus\{i\}$ and its outcomes, the fixed item universe and fixed auxiliary data (or independent randomness). In particular, the fit must not depend on the identity of the deleted item through anything other than evaluation of a prediction. Then $\mathbb{E}_S[\widehat\theta_{\mathrm{JACK}}]=\theta$.
+\end{proposition}
+\begin{proof}
+Introduce a uniformly random distinguished sample item $I\in S_h$, and condition on $T=S_h\setminus\{I\}$, the samples in the other strata, and any independent fit randomness. Then $I$ is uniform in $R=U_h\setminus T$: each completion of $T$ to a size-$k_h$ set followed by deletion of its extra member has equal probability. The predictor $m$ trained on the retained samples is fixed under this conditioning. Hence the conditional mean of $|R|(y_I-m_I)$ is $\sum_{j\in R}(y_j-m_j)$. Add the known total on $T$ and $\sum_{j\in R}m_j$ to obtain the exact stratum total in expectation. Taking the conditional expectation over the uniform choice of $I$ given $S$ averages the stratum totals over all deletions; expanding $\sum_{j\in R}m_j$ gives \eqref{eq:jack}. Sum over strata by linearity.
+\end{proof}
+
+\paragraph{One ridge factorization.}
+Fit an unpenalized intercept and a ridge-penalized slope by minimizing the \emph{sum} of squared error plus $\lambda\|\beta\|^2$. Let $H_{ii}$ be the diagonal of the ridge hat matrix (here $H_{ii}$ is a leverage, not the number of strata), $e_i=y_i-\hat m_i$, and $h_{hi}$ the weight on $y_i$ in the fitted mean for $U_h\setminus S_h$. The difference between the deleted-fit mean on the remainder and the deleted-fit prediction at $i$ is
+\begin{equation}\label{eq:leverage}
+\overline{\hat m^{(-i)}}_{U_h\setminus S_h}-\hat m^{(-i)}_i
+=\overline{\hat m}_{U_h\setminus S_h}-\hat m_i+\frac{H_{ii}-h_{hi}}{1-H_{ii}}e_i.
+\end{equation}
+This is the ridge case-deletion identity; \Cref{sec:alg} gives the derivation. We use $\lambda=\numstat{alpha}$, the published AIPW code's penalty, for both estimators. The correction can be folded into a set of linear weights entirely before querying; online work per target is a dot product after the $b$ labels are read. The weights need not be nonnegative. We do not clip scores for the main experiments, since clipping changes the guarantee. The proof concerns average signed error over the item design, not realized MAE, RMSE, score intervals, or rankings.
+
+\section{Evaluation protocol}\label{sec:protocol}
+\paragraph{Archive and estimand.}
+We pin the task-supplied commit of \citet{zhang2025prediction}, with archived Open LLM Leaderboard and HELM responses \citep{fourrier2024leaderboard,liang2023helm}. Each target is the equal-item mean over the provided columns, not necessarily the upstream leaderboard's subgroup-weighted score. We use all \numstat{benchmarks} supplied binary matrices (\Cref{tab:data}). Eligible matrices have \numstat{n-model-min}--\numstat{n-model-max} archived models and \numstat{n-item-min}--\numstat{n-item-max} items; the primary budget buys \numstat{b-min-share}\%--\numstat{b-max-share}\% of the full item set. In the leaderboard matrices all repeated model IDs have identical response vectors; we keep the first occurrence. HELM-specific row names are not authenticated by the provided files, so we use stable archived row indices and do not construct a HELM namespace holdout. We retain zero-score rows rather than filter based on accuracy. Across methods we use the same target cohort, reference scores, budgets, and access to the same source rows; only the selected target responses are visible to the estimator.
+
+\paragraph{Three ways to withhold models.}
+\textbf{Row:} uniformly hold out a quarter of eligible rows, rounded up. \textbf{Namespace:} hold out complete Hugging Face repository namespaces in random order until meeting the same target quota (rerandomize if the held-out set exceeds half the archive). A namespace is an auditable proxy, not a model genealogy: a finetune can have a different maintainer than its base model. \textbf{Frontier:} hold out the top quarter of accuracies (include ties at the cutoff), ensuring that every target beats every source on the full archive. This uses target truth only for cohort definition and scoring and is a stress test of score extrapolation, not a proposed way to select models or a chronological simulation. All algorithms are frozen before reading comparative outcomes. For each replay block we generate random item priorities shared by all probability panels and budgets. For the frontier, membership and fitted deterministic panels are fixed across item draws. The deterministic panels in other regimes are refitted for each source split.
+
+\paragraph{Matched and competitive references.}
+Run all methods at $b\in\{\numstat{budgets}\}$ distinct item responses per target. Uniform and stratified means are design-only controls; fixed difference uses a source-only prediction as a strong model-assisted control. Random-Ridge regresses the unqueried part of the source benchmark totals on their responses to the same uniform panel, then adds the target's observed total. AIPW and JACK share the same item-side ridge fit and the same masks; stratified AIPW and JACK likewise share one stratified mask. The binary Anchor baseline clusters projected normalized source response vectors and scores by cluster size; Anchor-Ridge instead uses the same panel with the Random-Ridge prediction rule. The IRT and GP-IRT comparisons use calibrated three-dimensional logistic item embeddings, cluster anchors in item-parameter space, and add known responses to predicted unqueried probabilities; GP-IRT blends that imputation with the weighted anchor score on a source-only validation split. These are per-benchmark CPU adaptations, not authors' original released instances or software. \Cref{sec:impl} gives all settings. We vary the ridge penalty symmetrically for the AIPW--JACK comparison, rather than select a penalty on target performance. All budgets count target queries, not CPU cycles or generated tokens.
+
+\paragraph{Scoring and uncertainty.}
+Compute expected replay MAE (in percentage points, pp), RMSE (first take the root within each target cohort), average signed error, Spearman $\rho$, and Kendall $\tau_b$. Scores get average ranks for ties; undefined correlations for constant predictions or truth count as zero and are logged. We also report diagnostic pair loss for model pairs whose true scores are different but at most \numstat{close-gap} pp apart (half a loss for a predicted tie). No pairs are treated as independent observations. There are \numstat{reps} independently seeded replay blocks per benchmark and regime. First average over target rows (or compute a cohort-level rank metric), then weight each benchmark equally within each replay block, then average across blocks. Intervals are two-sided paired $t$ intervals on block-level differences; they quantify Monte Carlo precision conditional on these matrices, not uncertainty for a population of benchmarks or model families. The locked primary contrast is uniform AIPW MAE minus uniform JACK MAE at \numstat{primary-budget} queries on the frontier, with \numstat{margin} pp as a useful improvement (a quarter point of reduced absolute score error at identical query cost). We regard the rest as pointwise, secondary evidence. The design budget uses all eligible archive rows and benchmarks; excess simulation seeds would not add new model lineages.
+
+\section{Results}\label{sec:res}
+\begin{table}[t]
+\centering
+\caption{Error and ranking at \numstat{primary-budget} queries. Equal benchmark weights within regime; the same target models and full-score reference are used for every arm. MAE and RMSE are in pp (lower is better); $\tau_b$ is higher-is-better. Best entries are emphasized using unrounded values. Replay uncertainty on paired differences is in \Cref{fig:forest,fig:curves}.}
+\label{tab:main}
+\input{generated/main_table.tex}
+\end{table}
+
+\input{results_text}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{generated/forest.pdf}
+\caption{Primary frontier contrast at \numstat{primary-budget} queries. Positive values favor JACK. Dots are paired differences in MAE (AIPW minus JACK); whiskers are pointwise 95\% paired confidence intervals over \numstat{reps} Monte Carlo replay blocks. The horizontal solid line is zero and the dashed line is the useful-gain margin. The macro result weights all benchmarks equally.}
+\label{fig:forest}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{generated/curves.pdf}
+\caption{MAE and rank recovery across query budgets on fixed archive regimes. Each marker averages target-cohort metrics equally across benchmarks in the regime. Panels A--C omit error bars for readability; panel D shows paired frontier MAE differences from uniform AIPW with pointwise 95\% confidence intervals across replay draws. The full method and metric grid is archived.}
+\label{fig:curves}
+\end{figure}
+
+\section{Discussion and limitations}\label{sec:lim}
+\input{discussion_result}
+We would choose the acquisition and estimator separately. A deterministic panel can be attractive for repeated evaluations in a familiar regime, especially if its calibration has been validated on independent model lineages. If systematic score bias is costly and an archive is unrepresentative, a probability design provides an explicit sampling contract and can preserve unbiasedness even when prediction models fail. The simplest stable variance reduction may be stratification or a fixed difference estimator rather than a more elaborate fitted predictor. Do not use a fixed deterministic subset or clip, stop adaptively, or tune on observed target outcomes without rechecking the conditions of \Cref{prop:unbiased}. High aggregate rank correlation also does not validate fine leaderboard distinctions; when the score difference is decision-critical, allocate more queries or evaluate in full.
+
+\paragraph{Scope and failure modes.}
+The fixed-archive guarantee neither validates the benchmark itself nor recovers official weighted metrics, stochastic rerun accuracy, or rankings on unseen tasks. A small sample can produce high variance; leverage correction can magnify errors, particularly with weak regularization. Bias averaged across draws can be small while one draw is inaccurate, and mean signed bias can hide errors that cancel across target models. Sources and targets share evaluation conditions and potentially training ancestry. We have no authenticated chronological or full-lineage panel and cannot infer future-model deployment performance. Other methods may improve on our static panels or exploit metadata, content, and adaptive queries not considered here. We do not estimate LLM inference wall-time savings: items may vary in prompt length, generation length, and computational cost. We also do not measure uncertainty for a population of tasks or guarantee coverage of prediction intervals for individual models.
+
+\paragraph{Broader impact.}
+Fewer queries can make iterative evaluation more accessible, especially when many models are evaluated on the same large benchmark. A short panel may omit rare capabilities or failure modes, or become an easier target for benchmark gaming. Aggregate accuracy estimates should not replace coverage assessments, failure analysis, or high-stakes evaluations. The release contains archived correctness data and analysis code, not new model weights, prompts, or generations.
+
+\clearpage
+\bibliographystyle{plainnat}
+\bibliography{references}
+\clearpage
+\appendix
+\section{Archive support}\label{sec:data}
+See \Cref{tab:data} for the entire analysis frame. Namespace counts refer to the eligible, deduplicated Open LLM rows; a dash indicates unauthenticated HELM model IDs. The archive bundled by \citet{zhang2025prediction} is distributed under the accompanying MIT license; HELM's software is Apache-2.0. We use the archived binary outcomes, not model weights, gated detailed records, or raw prompts. Counts, split membership and exclusions can be reconstructed from the archived ledgers.
+\begin{table}[htbp]
+\centering
+\caption{Dataset inventory: eligible models after exact-ID deduplication where identities are available, number of items scored per full target, number of namespace groups and retained zero-score rows.}
+\label{tab:data}
+\input{generated/data_table.tex}
+\end{table}
+
+\section{Ridge computation and verification}\label{sec:alg}
+Let $Z$ be the sampled design including an intercept, $A=Z^\top Z+\mathrm{diag}(0,\lambda,\ldots,\lambda)$, and $z_i$ the augmented feature of item $i$. Removing row $i$ subtracts $z_i z_i^\top$ from $A$ and $z_i y_i$ from the right-hand side. With a uniquely defined retained ridge fit (at least one retained row, $\lambda>0$), subtract the two normal equations and apply the rank-one inverse identity to obtain $\hat\beta^{(-i)}=\hat\beta-A^{-1}z_i e_i/(1-z_i^\top A^{-1}z_i)$. Apply the difference of the unqueried mean feature and $z_i$ to both sides to get \eqref{eq:leverage}. In implementation, center the sampled feature columns, form the dual $b\times b$ matrix $K=X_c X_c^\top+\lambda I$, and use $I-\mathrm{hat}=\lambda K^{-1}-\mathbf 1\mathbf 1^\top/b$. The out-of-sample leverage vector is $\mathbf 1/b+K^{-1}X_c(\bar x_{U_h\setminus S_h}-\bar x_S)$. Only stratum feature sums and the selected source features are needed. They can be prepared in $O(MN)$ once, and the factorization and weight construction take $O(Mb^2+b^3+HMb+Hb^2)$ time thereafter. The experiment's implementation recomputes the stratum sums for each call to the weight routine. It does not form a full $N\times N$ square matrix. If a stratum is fully queried, we return its observed mean directly. The constant case and an exact enumeration on small item universes test the expected unbiasedness and reproduce the deletion formula by explicit separate ridge refits. We also check that setting unqueried target responses to NaN does not affect predictions.
+
+\section{Implementation and artifact details}\label{sec:impl}
+\paragraph{Selectors and estimators.}
+For Anchor, center each source-response item vector by its sample mean across source models and normalize by its Euclidean norm (treat constant columns as zero). Take up to 16 singular-vector coordinates scaled by singular values using randomized SVD. Fit Euclidean $k$-means with two initializations and at most 40 iterations, and for each centroid in index order select the closest unused item (ties by archive index) with the fitted cluster frequency as weight. A source-side ridge predictor with penalty \numstat{alpha} uses the same anchors in Anchor-Ridge and regresses remaining source totals; Random-Ridge uses the uniform random panel. These linear estimators use intercepts. For IRT, use the first three left singular vectors of the item-centered source response matrix times $\sqrt{M}$ as source abilities. Fit independent logistic item regressions with intercept penalty 1 and slope penalty 5, using 16 Newton steps with step norms capped at 1. Initialize logits with smoothed item frequency using half a success and half a failure. Cluster the four-dimensional vectors of item intercepts and slopes as for Anchor. Fit a target's three abilities from the observed items only, using an isotropic unit Gaussian penalty and 18 norm-capped Newton steps from zero. The imputation uses this fit on unqueried items and gives observed items their exact outcomes. For GP-IRT, use a source-internal validation set (one fifth rounded down, at least six rows) to estimate the convex least-squares blend of the weighted anchor score and imputation, with source-only items and abilities fit on the remaining source rows. Apply the blend to the IRT and IRT-anchor predictions refit using the full source panel. No clipping is used on primary estimate outputs. The ridge sensitivity uses penalties \numstat{sens-alphas} for both AIPW and JACK; none are selected after scoring.
+
+\paragraph{Replay and resources.}
+The run configuration and random streams are in \texttt{research/plan.json} and \texttt{code/run.py}. The reference Python environment is specified in \texttt{requirements.txt}. Distinct mounted shards capture each benchmark's selected item IDs, source and target row IDs, full-score numerators, predictions and fit settings. Use \texttt{./reproduce.sh full} to verify/acquire data, run the experiment, generate tables and figures, and build the PDF. Use \texttt{./reproduce.sh paper} to rebuild from saved trial records. The handoff includes checks and the command for an independent claim reconstruction. On the CPU-only release host (Xeon Gold 6230, four single-threaded workers), the complete production replay took \numstat{wall-min} minutes elapsed and \numstat{cpu-min} worker CPU minutes; the maximum observed worker resident set was \numstat{rss-mib} MiB. These times are for the shared sweep, not per-method latency. No LLM inference was run.
+
+\section{Additional comparisons}\label{sec:more}
+\Cref{tab:secondary} gives alternative accuracy and ranking summaries at the main budget; \Cref{tab:stress} breaks the frontier fit comparison down by benchmark. The full precision and full budget tables (including per-task estimates and intervals) are in the accompanying analysis CSVs.
+\begin{table}[htbp]
+\centering
+\setlength{\tabcolsep}{4.2pt}
+\caption{Auxiliary ranking and score diagnostics at \numstat{primary-budget} queries. Macro averages: Spearman $\rho$, Percentage pair loss for non-tied true pairs at most \numstat{close-gap} pp apart, and signed error in pp. Pair loss counts a predicted tie as half a loss.}
+\label{tab:secondary}
+\input{generated/secondary_table.tex}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Frontier at \numstat{primary-budget} queries: eligible target rows and selected score metrics by benchmark. MAE and biases are in pp; bias here is the mean signed error over rows and draws, not a bound on per-model bias.}
+\label{tab:stress}
+\input{generated/stress_table.tex}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Ridge penalty sensitivity: macro frontier MAE and $\Delta=$ AIPW minus JACK MAE, in pp, at \numstat{primary-budget} queries. Uniform and stratified comparisons use identical queried items within a design.}
+\label{tab:sens}
+\input{generated/sensitivity_table.tex}
+\end{table}
+
+\clearpage
+\input{checklist}
+\end{document}

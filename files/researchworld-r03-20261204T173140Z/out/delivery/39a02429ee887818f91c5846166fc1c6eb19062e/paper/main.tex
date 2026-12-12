@@ -1,0 +1,75 @@
+\documentclass{article}
+\usepackage{neurips_2026}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\renewcommand{\ttdefault}{pcr} % embedded Type 1 Courier, including the style's anonymous email line
+\usepackage{hyperref,url,booktabs,amsmath,amssymb,microtype,graphicx,xcolor}
+\title{Which Benchmarks Should We Run?\\ Evaluating Score Prediction from Small Probe Panels}
+\author{Anonymous Authors}
+\newcommand{\method}{Overlap-Trace}
+\newcommand{\pp}{\ensuremath{\mathrm{pt}}}
+\newcommand{\loss}[1]{\mathcal{L}(#1)}
+\input{generated/numbers}
+\begin{document}
+\maketitle
+\input{front}
+
+\section{Related work}
+Large evaluation suites such as MTEB \citep{muennighoff2023mteb} and HELM \citep{liang2023helm} give a model a vector of scores, not one scalar capability. Benchmark agreement can vary with the models and statistics used to compute it \citep{perlitz2024benchbench}. Agreement is not itself a test of how well a policy predicts an omitted score after a fixed number of measurements. \citet{polo2024tiny} and \citet{kipnis2025metabench} shorten evaluation by choosing \emph{items}, with detailed response data available during construction. We make no within-benchmark changes and use only published scores. The two budgets are different and could be combined.
+
+\citet{ruan2024observational} use low-dimensional benchmark capabilities in observational scaling and show that simpler benchmark scores can predict some downstream abilities. \citet{polo2024sloth} model acquisition of latent skills as a function of resource use and family. We ask which known columns to purchase and how to predict the others without access to a new model's metadata, compute, or latent identity. Our completion baseline fits a low-rank score matrix \citep{mazumder2010spectral} then estimates a new row from its purchased entries; neither those entries nor any other score on the new model enter the historical fit. The selection rule is related to Gaussian sensor placement \citep{krause2008sensor}, but our loss is score error, not entropy, and we distinguish reducing error on fixed targets from taking difficult targets out of the prediction set.
+
+\section{Method: design against a conditional risk}\label{sec:method}
+Let $Y\in[0,1]^N$ be the score vector of a new model, and $X\in ( [0,1]\cup\{\mathrm{NA}\})^{M\times N}$ historical scores. We choose a batch $S$ with $|S|=k$ from candidate set $A$, using $X$ only. After running these benchmarks, the inputs to prediction are only $S,Y_S$ and the fit from $X$. With no candidate restriction and target universe $T=[N]$, scores in $T\setminus S$ are predicted. With a designated target set $T$ disjoint from $A$, only $T$ is scored, independent of which probes are bought.
+
+\paragraph{Fit with unequal pair support.}
+In the training rows, estimate marginal mean $\widehat\mu_j$ and sample standard deviation $d_j$ (floored at $10^{-3}$). For each pair $(i,j)$, calculate Pearson correlation $\widehat r_{ij}$ on their joint observations, with pair-specific means and variances. Set it to zero for fewer than five observations or effectively constant overlap. Pairwise deletion can yield a non-PSD correlation and treats correlations based on very different sample sizes as comparable. We multiply $\widehat r_{ij}$ by $n_{ij}/(n_{ij}+\tau)$ off-diagonal, where $n_{ij}$ is the joint count (zero strength for no overlap). Set the diagonal to one, floor eigenvalues of this symmetric matrix at $10^{-3}$, renormalize to unit diagonal, and rescale with $\operatorname{diag}(d)$. Denote the result by $C$. Repair can alter individual correlations; in particular, zero before repair need not mean independence afterward. The shrinkage is a reliability heuristic, not identification of a population covariance under informative missingness. A uniform-shrinkage control replaces the pair multiplier with $1-\lambda$ and changes nothing else.
+
+\paragraph{Predict and choose probes.}
+For acquired scores $Y_S$, predict and clip to $[0,1]$ after the linear update
+\begin{align}
+\widehat Y_{T\setminus S}&=\widehat\mu_{T\setminus S} + C_{T\setminus S,S}C_{SS}^{-1}(Y_S-\widehat\mu_S),\\
+C^S&=C-C_{:S}C_{SS}^{-1}C_{S:}.\label{eq:schur}
+\end{align}
+If $C,\widehat\mu$ are the true moments, the unclipped predictor is best affine in mean squared error, whether or not scores are Gaussian; in a Gaussian working model it is also the conditional mean with conditional covariance $C^S$. In the affine interpretation, the expected prediction sum of squared errors on $T\setminus S$ is $\sum_{t\in T}C^S_{tt}$, since measured coordinates have zero residual. Conditioning on one more coordinate $j$ changes the risk by
+\begin{equation}
+ \Delta_j(S;T)=\sum_{t\in T}\frac{(C^S_{tj})^2}{C^S_{jj}},\qquad
+ C^{S\cup\{j\}}= C^S-\frac{C^S_{:j}C^S_{j:}}{C^S_{jj}}.\label{eq:update}
+\end{equation}
+\method{} adds the available $j$ with largest $\Delta_j$, using the rank-one update. For $T=[N]$, the term at $t=j$ is direct removal of remaining variance; all other terms are reduction on still-unknown targets. In a fixed-target audit there is no direct-removal term. The trace is monotone but gains need not diminish: two probes can be informative jointly even when one is initially uncorrelated with the target (Appendix~\ref{app:theory}). We do not claim that greedy finds an optimal subset. On small suites we enumerate fitted-risk optima to check optimization independently of covariance calibration.
+
+\paragraph{Cost and operating conditions.}
+The dense fit costs $O(MN^2+N^3)$ time and $O(MN+N^2)$ storage; greedy updates cost $O(kN^2)$. A fixed panel's prediction map can be precomputed by one $k\times k$ factorization and triangular solves; each new model then needs only $O(kN)$ arithmetic after its $k$ evaluations. The empirical setting needs enough overlap to estimate associations and a test population whose score relations resemble those in training. Our budget counts runs, not instances, seconds or FLOPs. Benchmarks with incompatible versions or unavailable for the evaluated model should not be treated as interchangeable.
+
+\section{Evaluation design}\label{sec:eval}
+\paragraph{Three distinct score matrices.}
+Table~\ref{tab:data} summarizes the frozen, unpooled suites. MTEB(eng, v2) is the broad, incomplete \emph{embedding} matrix: we keep English test main scores, match a single dataset revision per task, and retain one model revision per name. Open LLM v2 uses the original raw scores of its six generative tasks, not normalized or aggregate ranks. HELM Lite uses the ten reported core scenario accuracy metrics, excluding mean win rate. A point is $0.01$ on the source's unit scale; F1, accuracy, nDCG and the other metrics retain their own meaning. Appendix~\ref{app:repro} gives pins and extraction rules.
+\begin{table}[t]
+\centering\small
+\caption{After harmonization. All training models with observed scores are available to a fit in the primary setting; the final column counts the rows with all targets known for the complete test replay.}\label{tab:data}
+\input{generated/data_table}
+\end{table}
+
+\paragraph{Cold start and split shift.}
+We use five outer folds holding out entire groups: MTEB publisher namespaces, Open LLM architecture tags, and HELM run-model provider prefixes. These are metadata proxies for related models, not reconstructed genealogies. All folds allow naturally incomplete historical rows; complete-reference rows in held-out folds are reserved for scoring. A five-fold shuffled-row control permits group sharing, and a date cutoff on Open LLM trains on strictly earlier submissions and tests on about the latest fifth. We do not interpret the difference between grouped and shuffled rows as the causal effect of lineage, because the training compositions and fold sizes also change. In MTEB we retain half or one fifth of historical observed scores independently, or fit on complete historical rows only, and test on the same complete-reference rows. The masking comparison thins the fitted data, not the complete inner validation references. The complete-only comparison changes population and amount of training data, not just density.
+
+\paragraph{Two replay estimands.}
+\textbf{Policy complement:} Score every unpurchased benchmark for each policy. This is the operational criterion, but a policy can improve by measuring a difficult task directly, even if it predicts no other benchmark better. \textbf{Common-target audit:} Partition tasks into fixed blocks (four for MTEB/HELM, three for Open LLM), hold one block out of the candidate pool, and predict it for each model with each policy. Rotate blocks so each benchmark is scored once per policy and draw. Every compared method predicts the same values in each rotation. We fix the partition independent of scores and check a second partition. For MTEB's incomplete-reference models we also replay common targets with candidate pools restricted to the row's publicly recorded scores; cases eligible at each $k$ must have $k$ such candidates and an observed audit target. This uses knowledge of the reporting mask, not of unpurchased scores, and cannot test error on scores nobody measured.
+
+\paragraph{Baselines and tuning.}
+For selection, compare \method{} against twelve uniform random orders, pivoting on maximum residual variance (volume), greedy facility coverage using squared fitted correlations, and uniform-shrinkage trace. Hold prediction fixed to the overlap estimator for the selector ablation; also report uniform trace with its own predictor. On identical \method{} panels and complements, compare the no-information historical target median, targetwise ridge with mean-imputed standardized inputs and missingness indicators, inductive Soft-Impute with ridge fold-in, and targetwise Extra-Trees using missing training inputs. Facility+ridge and random+ridge additionally benchmark complete policies. Use only outer-train data for three-fold validation. Tune covariance shrinkage by prediction error on independently drawn validation panels, and other predictors per budget on the corresponding selector's validation panels; score squared prediction errors after clipping. This optimization does not use test labels. Full grids and fold-in details are in Appendix~\ref{app:repro}.
+
+\paragraph{Metrics and uncertainty.}
+First average errors across scored targets for each model and panel draw, then average over draws and models. MAE is the primary magnitude metric; RMSE is the square root of the corresponding average squared error. The operational reliability metric is the fraction of models with model MAE at most five points, averaged over panel draws for randomized policies. We report the first tested $k$ where that fraction reaches $90\%$, and separately the first tested $k$ where its pointwise lower endpoint reaches $90\%$. These crossings are descriptive; they are not simultaneous or monotone guarantees, assurances for individual cells, or thresholds mandated by a board. We report pointwise percentile intervals from resampling whole source groups with replacement, carrying all their models and pairing methods on each resample. The intervals are conditional on fitted folds, tasks and panel draws, not simultaneous error bounds or refit uncertainty.
+
+\input{results}
+\input{discussion}
+\clearpage
+\bibliographystyle{plainnat}
+\bibliography{references}
+\clearpage
+\appendix
+\input{appendix}
+\clearpage
+\input{checklist}
+\end{document}

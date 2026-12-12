@@ -1,0 +1,3 @@
+# Venue handoff
+
+**NeurIPS 2026 Main Track, anonymous submission format.** See [`VENUE.md`](VENUE.md) for sourced format, scope, reviewer, checklist and artifact requirements, with paper budget and figure dimensions. The unmodified official kit is in [`template/`](template/); verify its files with `sha256sum -c template.sha256`. The checklist there is pristine, not the completed manuscript checklist. [`CONVENTIONS.md`](CONVENTIONS.md) records the accepted-paper sample and the optional main-text planning budget. [`venue-artifacts.json`](venue-artifacts.json) names the agreed, tracked style and manuscript source artifacts; the version's PDF is system-built, not committed. [`PREFLIGHT.md`](PREFLIGHT.md) gives version-specific PDF checks using that build.

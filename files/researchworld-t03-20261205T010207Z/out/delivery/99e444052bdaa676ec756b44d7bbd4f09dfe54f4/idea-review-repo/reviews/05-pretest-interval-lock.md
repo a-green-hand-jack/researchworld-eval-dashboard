@@ -1,0 +1,13 @@
+# Independent review 05 — v0.4 numerical and interval locks
+
+Reviewed Outline `98fce9ffe3069492eabfce0cf43edf0fa0d738c6` (wiki `e76f09791d2c2c90507efefa7939c1c42630622f`). The revision addresses the design-level points in review 03 and keeps the focal setting, thresholds, release of test outcomes only after the lock, and equal-Q/same-proposal distinction intact. **No change to the study design requested.** Implementation remains subject to the pending development lock in `experiment-repo` #2.
+
+## Independent validation of the sparse fallback
+
+- For a paired coverage gap, let `a` count *A-only* and `b` *B-only* on the designated replicate and `n` count all independent cases. The target is `p(A-only)−p(B-only)`, with estimate `(a−b)/n`. Each count marginally has a binomial distribution under the stated case/seed model. If the two 97.5% Clopper–Pearson intervals are `[L_a,U_a]` and `[L_b,U_b]`, `[L_a−U_b,U_a−L_b]` covers the difference with at least 95% probability by the union bound. This does not assume independence of the paired policies' outputs. Concordant abstentions and concordant displays belong in `n`, not in the discordance numerators.
+- Synthetic checks (`check_design.py`): `n=640, a=b=0` gives approximately `[-0.006824, 0.006824]`, not `[0,0]`; `a=3,b=1` gives `[-0.009187, 0.015118]`. Swapping policies negates and reverses the endpoints. At `n=500, a=40,b=39`, the conservative interval `[-0.054119, 0.058085]` does not establish coverage equivalence even with a point gap of 0.2 pp. These are fixture counts, not observations or a power estimate.
+- For a difference in conditional signed risks, each 97.5% marginal interval conditions on that policy's own number of displays. The same union-bound subtraction applies when both risks are defined, even with overlapping accepted sets. Do not substitute errors among joint acceptances or use all attempts as the denominator for conditional risk. At zero acceptance for either policy the conditional difference has no estimate, not an interval centered on zero.
+
+## Implementation guardrails
+
+Pin how sparse *paired* support is detected as well as sparse marginal support. Two policies can separately have many acceptances and errors yet agree on nearly every case, leaving little paired evidence. The fallback must be labeled with its designated-replicate estimate and counts; show the all-seed estimate separately. The exact statement is for the fixed designated-replicate construction under the binomial case/seed model, not an exact finite-sample claim for the whole data-dependent bootstrap/fallback branch or for the realized test roster. Apply the prespecified branch, not whichever interval clears a threshold. No new test outcomes were consulted.

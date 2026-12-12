@@ -1,0 +1,93 @@
+\section{Source Data and Eligibility}
+\label{app:data}
+
+The inputs are the Apache-2.0 Arena Human Preference 55k snapshot, the two CC-BY-4.0 MT-Bench judgment files, and the CC-BY-4.0 historical FiveThirtyEight NBA Elo archive. We use pinned public versions and verify the exact input files before processing. No prompt, conversation, voter identifier, or raw annotation is redistributed here.
+
+\paragraph{Development separation.}
+Arena vote IDs and MT-Bench question IDs are split using the first 32 bits (big endian) of the SHA-256 hash of the UTF-8 string \texttt{leaderboard-pilot-v1:} followed by the identifier; a remainder of zero modulo five assigns the unit to development. The NBA split uses seasons. The primary fits use the remaining ballots and questions and the two non-development seasons. Development is for implementation checks, not selection of a fitted scoring rule. The split is disjoint by identifier (by whole question in MT-Bench), not by latent Arena voter or prompt family.
+
+\paragraph{Arena.}
+All \claimnum{arena-raw}{57477} CSV rows have the required fields, distinct named contestants, unique IDs, and a one-hot outcome. Of these, \claimnum{arena-pre-roster}{46013} remain after excluding development IDs. Among these remaining votes the appearance threshold leaves \claimnum{arena-models}{63} models in a single connected scheduled component; the induced board contains \claimnum{arena-N}{45931} votes. Reinstating eligibility-checked development rows within that component adds \claimnum{arena-dev-restorable}{11446} outcomes. The analysis does not read the Arena conversation fields.
+
+\paragraph{MT-Bench.}
+Both judgment files supply question, turn, paired model names, winner label and ordered lists of response messages. We canonicalize model order (and reverse the label orientation when necessary), hash the response pair with dictionary keys sorted and message order preserved, and require a shared response hash for the same question, turn and pair. The primary split leaves \claimnum{mt-N}{1481} shared cells from \claimnum{mt-questions}{66} questions and \claimnum{mt-gpt-only}{499} additional GPT-4-only keys. There are no primary question/turn/pair keys shared by both streams without a shared response pair. There are no duplicate GPT-4 keys. Expert repeats are reduced to the sign of the summed centered labels, so decisive expert labels count in opposite directions and ties contribute zero. The roster and comparison schedule match exactly. The \claimnum{mt-inconsistent}{246} primary GPT-4 order-inconsistent labels contribute ties in the main analysis. Their removal from both boards and restoration of development questions are distinct variants, not changes to the primary comparison.
+
+\paragraph{NBA.}
+The two primary seasons, ending in 2014 and 2015, each have \claimnum{nba-season-N}{1230} retained regular-season games. For the NBA rows after excluding playoffs, we check that each archive mirror agrees on date, swaps the opponents, and gives the opposite outcome. Only the original row is used. Wins and losses, not points, home status, or archive predictions, enter the loss; a calendar week only groups draws in the bootstrap.
+
+\section{Numerical Implementation and Checks}
+\label{app:implementation}
+
+The fits minimize Eq.~\eqref{eq:bt} with a numerically stable log-add-exp loss on sufficient statistics. Equality constraints are enforced by coalescing the target coordinates and doubling the ridge weight of their shared coordinate. Clean fits start at zero; tied fits start from the clean scores with the target pair averaged, and fixed edited refits start from the clean fit. The solver uses Cholesky Newton steps with Armijo backtracking and switches to a residual-decreasing full step when the step and gradient norms are small. Converged steps require the gradient norm below $\max(5\cdot 10^{-10},8\epsilon\sum_e n_e)$ with binary64 machine epsilon $\epsilon$. The iteration cap is 80 steps.
+
+For unconstrained fits, the gap guard is $\sqrt{2}$ times the gradient residual plus its arithmetic cushion, divided by $\lambda$, plus a cushion for score subtraction. In particular the gradient cushion is $128\epsilon(1+\sum_e n_e+\lambda\|\widetilde\theta\|_1)$; the final gap subtraction adds $16\epsilon(1+\|\widetilde\theta\|_\infty)$. We require solver success and a gap less than the negative guard to record a strict overtake. Two exact structures can demonstrate a tie: zero centered win totals for every entrant, or exchange symmetry of the schedule and centered totals for the target pair. Otherwise a gap within the guard is unknown. For the global certificate we use the constrained residual correction in Appendix~\ref{app:certificate-proof} and a separate arithmetic cushion; local certificates also allow for the residual in the inverse-Hessian solves and avoid the singular radius threshold. Empirical all-edge certificates require a negative guarded upper bound; an exact two-entrant calculation can also certify non-overtake at equality. These are residual bounds with arithmetic allowances, not outward-rounded interval computation.
+
+\paragraph{From target evidence to a board bracket.}
+A target certified at budget $m$ is also protected at every smaller budget. We combine each challenger's strongest certification with the weakest of those lower endpoints across challengers. For the upper endpoint we take the least realized edit cost among all guarded strict witnesses, not the cap offered to the candidate rule. An independent oracle enumerates every feasible edit set up to each fixture's cap (two or three edits), collapsing sets with the same sufficient statistics at their lowest costs. The fixtures are eight synthetic controls and four graph-backed development slices selected without outcome information. It compares the production signs to an independent HYBR solver for the centered score equations (with a BFGS fallback), including an orthonormal constrained parameterization for tied solves. The checks distinguish ambiguous near-zero values and analytic equality; for example, with four wins and a tie among two entrants, reversing two wins ties the scores and reversing three strictly overturns the lead. The exact tie ends unique leadership without an overtake.
+
+\paragraph{Run failures.} Early development attempts stopped at import or serialization and did not score protected records. A first full run exposed an error in aggregation of direct-only non-reachability counts on the NBA boards; the per-target signs were unaffected. The reported run recomputed the analysis after correcting that aggregation. Open signs and budgets are retained rather than counted as either protection or overtake.
+
+\section{Budget Grid and Directed Queries}
+\label{app:grid}
+
+Table~\ref{tab:grid} gives the realized edit ladder. Its targeted decisions use the evidence computed at each listed count; the brackets in Figure~\ref{fig:radius-noise} can also transfer certificates and witnesses from other budgets. Uniform rates use $D/n$ for confirmed events and $(D+Q)/n$ for possible events, with pointwise exact 95\% limits on these endpoints. The family-adjusted comparisons used for the primary 1\% decision appear separately in Figure~\ref{fig:radius-noise}. A zero-budget row is a deterministic fit, not a Monte Carlo trial. Streams use PCG64 seeded by the hash of a root seed (20261027), board, budget and draw index; ties are resolved after the selected records are put in canonical order. The sampling diagnostic has separate streams.
+
+\begin{table}[tbp]
+  \caption{Primary edit grid on the observed boards. Shares divide exact edits by eligible outcomes. At most: decision from the targeted arms and certificates computed at the listed cap; Open indicates neither a witness nor all-challenger protection. Uniform columns condition on exactly the listed count, with confirmed overtakes $D$, unknowns U, and planned draws $n$. Limits are pointwise Clopper--Pearson limits.}
+  \label{tab:grid}
+  \centering\small
+  \input{figtab/tables/grid.tex}
+\end{table}
+
+At untested integer counts inside the non-MT brackets we check the midpoint of the widest remaining unqueried band, retaining prior certificates and witnesses. These additional queries use the fixed arms; they do not generate more uniform draws. The released per-case logs give the exact queried integers and target-level results separately from the grid. For MT-Bench, if the current bracket does not settle the decision band, a candidate query on one board is the other board's demonstrated cost plus $K$: a certificate there would establish a gap larger than $K$. If such a query is unavailable we use the midpoint of the widest unqueried interior band. Only offers up to 10\% of $N$ are considered, with at most twelve additional budgets across the MT-Bench comparisons. These are effort limits, not radius endpoints. An unresolved board decision may trigger up to eight separate edited-Hessian refits per undecided target, starting from the best fixed refit and stopping if the next candidate is a duplicate. No such refits are counted in the fixed-arm coverage. Table~\ref{tab:direct-support} stratifies the primary matched-cap comparison by availability of decisive head-to-head wins.
+
+\begin{table}[tbp]
+  \caption{Evidence by direct-edit support at the 1\% cap. The first stratum can spend the entire cap reversing head-to-head wins of the leader. NT is the number of challengers; Same counts identical clean- and tied-influence candidates. Separately metered extra search is not attributed to a fixed arm.}
+  \label{tab:direct-support}
+  \centering\small
+  \input{figtab/tables/direct-support.tex}
+\end{table}
+
+\section{Sampling Bootstrap}
+\label{app:bootstrap}
+
+We draw \claimnum{draws}{1200} fixed-roster replicates per board and refit, keeping the clean leader as the reference. Arena rows are sampled with replacement, using the multinomial law for the grouped counts. MT-Bench uses the same resampled question multiplicities for the two judgment streams. For each NBA season we sample Monday--Sunday weeks as blocks, including all eligible games in each selected week. These diagnostics can change the observed multiplicities of the pairs; unlike uniform outcome edits, they do not condition on the realized comparison schedule.
+
+The numbers of strict overtakes in board order (Arena, expert MT-Bench, GPT-4 MT-Bench, 2014 NBA, 2015 NBA) are \claimnum{arena-bootstrap-D}{386}, \claimnum{mt-h-bootstrap-D}{17}, \claimnum{mt-g-bootstrap-D}{0}, \claimnum{nba14-bootstrap-D}{452}, and \claimnum{nba15-bootstrap-D}{124}, respectively. Table~\ref{tab:bootstrap} gives the empirical percentiles of the refitted minimum leader gap. They do not establish simultaneous separation of all underlying scores, and the row bootstrap does not correct for unobserved common voters on Arena.
+
+\begin{table}[tbp]
+  \caption{Separate fixed-roster bootstrap diagnostic by observed board. Median and percentiles are for the minimum gap between the clean leader and any challenger after refitting, in log-odds units. These descriptive percentiles are not simultaneous bands.}
+  \label{tab:bootstrap}
+  \centering\small
+  \input{figtab/tables/bootstrap.tex}
+\end{table}
+
+\section{Cohort and Penalty Sensitivity}
+\label{app:sensitivity}
+
+Table~\ref{tab:sensitivity} compares the restored Arena board, matched MT-Bench variants, and alternative penalty settings before supplemental matched queries. The deterministic 1\% exposure/protection decisions on all five primary cohorts persist at $\lambda=0.1$ and $\lambda=10$. This does not imply fixed radii or fixed uniform risks. In Arena the corresponding confirmed overtake counts at the same \claimnum{arena-cap}{459}-edit cap are \claimnum{arena-weak-ridge-D}{49} and \claimnum{arena-strong-ridge-D}{0}, versus \claimnum{arena-D}{17} at the primary penalty. The pointwise interval under the weaker penalty straddles 5\%, leaving risk relative to that threshold unresolved. The extra unmatched expert analysis uses individual expert annotations rather than matched cells and is only a descriptive check.
+
+\begin{table}[tbp]
+  \caption{Sensitivity to restored or excluded outcomes and to the ridge penalty. Uniform diagnostics use 1,200 draws at the integer 1\% cap with pointwise, not family-adjusted, limits. Radius brackets here use only the default grid, including for the Arena complement control. The comparison in Table~\ref{tab:matched-sensitivity} incorporates matched integer queries.}
+  \label{tab:sensitivity}
+  \centering\small
+  \input{figtab/tables/sensitivity.tex}
+\end{table}
+
+\clearpage
+\subsection{Matched queries and common leading pairs}
+The primary default grid gives a difference bracket of $[\claimnum{mt-diff-lo}{-59},\claimnum{mt-default-hi}{-1}]$ edits, which does not exclude the $\pm\claimnum{mt-K}{7}$-edit band. The additional query at \claimnum{mt-g-query}{36} on the GPT-4 board rules out every overtake through that cap. The primary query rule is unchanged; after seeing the primary result we assigned its unused allowance to the exclusion and restoration checks, in that order. Each secondary variant uses the same query and stopping rule. After removing the GPT-4-inconsistent cells from both streams, the difference lies in $[\claimnum{mt-excl-lo}{-17},\claimnum{mt-excl-hi}{-7}]$ with margin \claimnum{mt-excl-K}{6}; with development questions restored it lies in $[\claimnum{mt-res-lo}{-26},\claimnum{mt-res-hi}{-10}]$ with margin \claimnum{mt-res-K}{9}. Both tests exclude differences at or below their materiality thresholds in magnitude after the supplementary queries (Table~\ref{tab:matched-sensitivity}). The common leading pair uses the same clean order on both streams in all three variants (Table~\ref{tab:common-pairs}); those pair-only comparisons use the default grid and do not independently establish the tighter materiality result.
+
+\begin{table}[!htbp]
+  \caption{Matched MT-Bench own-leader radii after integer queries. The margin is $\lfloor N/200\rfloor$ in each shared cohort; radii and differences are in edited cells. Shared removal excludes the GPT-4-inconsistent cells from both streams.}
+  \label{tab:matched-sensitivity}
+  \centering\small
+  \input{figtab/tables/matched-sensitivity.tex}
+\end{table}
+
+\begin{table}[!htbp]
+  \caption{Pair-specific MT-Bench diagnostic at the default grid. The signed clean gap is the first entrant's score minus the second's, in log-odds units, and the radius refers to reversing the clean order of that pair.}
+  \label{tab:common-pairs}
+  \centering\small
+  \input{figtab/tables/common-pairs.tex}
+\end{table}

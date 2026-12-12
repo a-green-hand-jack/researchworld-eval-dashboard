@@ -1,0 +1,104 @@
+\section{Experiment inventory, seeds and compute}
+\label{app:inventory}
+
+\begin{table}[h]
+\centering\small
+\caption{All reported experiments. ``CPU h'' is the sum of the per-run wall-clock times (one thread per run; the machine had a 4-core quota, so wall-clock time of a grid is about a quarter of this plus contention from other tenants). Code revision \EoneCodeRev{} for all runs.}
+\begin{tabular}{llrrr}
+\toprule
+id & content & runs & cap (steps) & CPU h \\
+\midrule
+E1 & $d\in\{8,\dots,256\}$ (10) $\times$ $f\in\{.25,\dots,.7\}$ (7) $\times$ 4 splits, $p=53$ & \EoneNRuns & 20\,000 & \EoneCpuHours \\
+E2 & $d\in\{32,\dots,256\}$ $\times$ $\eta\times\lambda$ (9) $\times$ 3 splits, $f=0.5$; plus $\eta\propto1/d$ variants & \EtwoNRuns & 40\,000 & \EtwoCpuHours \\
+E3 & random labels, $d\in\{8,12,16,24\}$ $\times$ 6 values of $n$ $\times$ 5 seeds & \EthreeNRuns & 20\,000 & \EthreeCpuHours \\
+E4 & MLP, 2-layer transformer, $a-b$, $ab$, $a^2+ab+b^2$, $p=97$; 3 splits & \EfourNRuns & 20\,000 / 15\,000 ($p=97$) & \EfourCpuHours \\
+E5 & $d\in\{24,\dots,256\}$ (7) $\times$ $f\in\{.5,.6,.7\}$ $\times$ 8 further splits & \EfiveNRuns & 20\,000 & \EfiveCpuHours \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Seeds.}
+Split seed $=\mathrm{crc32}(\text{``split-}p\text{-}n\text{-rep''})$ (independent of width, so a given (fraction, rep) uses one split at every width), initialization seed $=\mathrm{crc32}(\text{``init-arch-}d\text{-}n\text{-rep[-op-layers]''})$.
+Replicate indices: E1 0--3, E2 10--12, E4 20--22, E5 30--37 (disjoint). Training is deterministic given the seeds (full batch, single thread; a unit test checks this).
+In E2 the initialization seed depends only on $(d,n,\text{rep})$, so the nine $(\eta,\lambda)$ cells of a (width, split) share both the split and the initialization (the effective number of independent units in E2 is 3 splits $\times$ 4 widths, not 108). Runs of E2 at $d=32$ and $d=128$ whose scaled setting coincides with a factorial cell are run once (114 distinct runs).
+
+\paragraph{Embedding-MLP of E4.} Embedding table $E\in\mathbb R^{p\times d}$, input $[E_a;E_b]\in\mathbb R^{2d}$, one ReLU hidden layer of width $d$ ($W_1\in\mathbb R^{2d\times d}$), output $U\in\mathbb R^{d\times p}$, no biases, all weights initialized $\mathcal N(0,1/\text{fan-in})$; $N=2pd+2d^2$. The two-layer transformer stacks two of the blocks of Section~\ref{sec:setup}; only the last position is computed in the second block.
+
+\paragraph{Other protocol details.}
+Evaluation on the full train and held-out sets every 10 steps up to step 1000 and every 50 afterwards; $T$ is read off this grid (resolution 10 steps below 1000, 50 above). Parameter-norm curves are stored in the result files but are not analysed in this paper.
+Runs stop when both $T_\text{train}$ and $T_\text{val}$ have been observed (the 100-step confirmation window included) or at the cap; for E3, when $T_\text{train}$ has been observed.
+For generalizing runs $T_\text{val}>T_\text{train}$ always (no run in E1, E2 generalized before it fitted).
+
+\section{Pilots, changes and discarded runs}
+\label{app:pilots}
+\begin{itemize}\setlength\itemsep{0pt}
+\item \textbf{Pilot 1} (18 of 20 planned runs completed, code \texttt{grok-v1}, $d\in\{8,\dots,128\}$, $f\in\{.3,.5\}$) and \textbf{pilot 2} (32 runs, $d\in\{8,\dots,256\}$, $f\in\{.4,.5,.7\}$, 2 seeds, 15\,000 steps) were used to choose $p$, the step cap and the grid, and to formulate H1; no pilot run enters a table or figure. Pilot 1 was stopped before completion after a profile showed that the fused softmax made small-$d$ steps $\approx5\times$ slower; the attention was rewritten with explicit arithmetic (verified against \texttt{scaled\_dot\_product\_attention}; \texttt{code/test\_model.py}) and the evaluation grid refined (rev.\ \texttt{grok-v2}). Pilot files are in \texttt{results/} as exploratory data only.
+\item A first attempt to run pilot 2 with 28 processes was discarded after we found that the container is limited to 4 CPU cores by a cgroup quota; all reported grids use 4 workers.
+\item The hypothesis was amended once (\texttt{DESIGN.md}, Amendment 1) after E1; E3 was already running and two of its log lines had been seen. E4 was defined after E1 and E3 and before E2 and E4 were analysed; E5 was added after E1 and E2 had been analysed, because the $T_\text{val}$ slopes of the reference setting had wide intervals and E1 and E2 disagreed (Amendment 2). Two analyses were defined after seeing results: the delay in steps $T_\text{val}-T_\text{train}$ and the pooling of E1, E2 and E5 at $f=0.5$. No prediction was edited after it was written, and all planned cells of E1--E5 were run. \texttt{DESIGN.md} is a plain file without an independent timestamp.
+\item \textbf{First E3 (discarded)}: the first E3 used an evaluation every 100 steps. The detector requires at least three evaluations in its 100-step window, so no fit after step 1000 could be detected: 20 of the 96 runs scored ``never fit'' had reached 99\% train accuracy. An independent review found this; the first E3 results and every statement based on them (including a ``refutation'' of P3 and of the capacity gate) were discarded and E3 was re-run with evaluation every 50 steps (same configurations and seeds; \texttt{results/superseded/e3\_capacity\_evalevery100.jsonl}). E1, E2, E4 and E5 used spacing 50 and are unaffected; a guard in \texttt{experiments.base} and a unit test now enforce this.
+\item \textbf{Runs done but not reported in the text}: none of the five final grids has excluded runs; the discarded first E3 is the only discarded grid.
+\end{itemize}
+
+\section{Additional tables}
+\label{app:tables}
+
+\begin{table}[h]
+\centering\scriptsize
+\caption{E1 cells at selected fractions (4 seeds each): number of runs that reached 99\% train accuracy (fit) and 99\% held-out accuracy (gen.), median $T_\text{train}$ and $T_\text{val}$ (steps; ``--'' if more than half of the runs are censored), median $\rho$ over the generalizing runs. $N$: parameters. Full table: \texttt{results/tables/e1\_cells.csv}.}
+\label{tab:e1cells}
+\input{tab_e1_cells.tex}
+\end{table}
+
+\begin{table}[h]
+\centering\scriptsize
+\caption{E1 slopes of $\log_{10}T$ and $\rho$ on $\log_{10}d$ per fraction (4 splits), over the widths at which all 4 seeds generalized (at least 3 widths required); 95\% percentile bootstrap resampling runs within width.}
+\label{tab:e1slopes}
+\input{tab_e1_slopes.tex}
+\end{table}
+
+\begin{table}[h]
+\centering\scriptsize
+\caption{Per-split slopes ($d\ge24$, same split at every width) of E1 (4 splits per fraction) and the pool with E5 below it: mean over splits and 95\% $t$-interval. The first nine rows are E1 only, the last three rows pool E1 and E5 (rows labelled pooled: fractions $0.5,0.6,0.7$; the per-fraction E1+E5 values are in \texttt{results/tables/e5\_pooled\_slopes.csv}).}
+\label{tab:e1paired}
+\input{tab_e1_paired.tex}
+\end{table}
+
+\begin{table}[h]
+\centering\scriptsize
+\caption{E3 fraction of seeds reaching 99\% train accuracy within 20\,000 steps; random labels (5 seeds per cell) and true labels (E1, 4 seeds; ``--'': not run).}
+\label{tab:e3}
+\input{tab_e3.tex}
+\end{table}
+
+\begin{table}[h]
+\centering\scriptsize
+\caption{Sensitivity of the E1 slopes ($d\in\{24,\dots,256\}$, $f=0.5,0.6,0.7$, E1 only, 95\% bootstrap) to the accuracy threshold used for $T_\text{train}$ and $T_\text{val}$.}
+\label{tab:thr}
+\input{tab_thr.tex}
+\end{table}
+
+\section{Sanity checks that were run}
+\label{app:checks}
+Unit tests (\texttt{code/test\_model.py}): last-position-only attention equals the full causal computation; the full path equals PyTorch attention; the data enumerate all $p^2$ pairs with correct labels; training is deterministic; the parameter count equals $12d^2+(2p+4)d$ for the transformer; the threshold-crossing function on hand-made curves.
+Null test: random labels give held-out accuracy at chance (E3, Section~\ref{sec:capacity}). In E1--E5 aggregation scripts assert unique run keys, one code revision, the expected number of runs and cells, and accuracies in $[0,1]$.
+
+\begin{table}[h]
+\centering\scriptsize
+\caption{E4 scope checks: mean over the 3 splits of the per-split slope of $\log_{10}T$ and of $\rho$ against $\log_{10}d$ [95\% $t$-interval over the 3 splits, hence wide] over the widths at which all seeds generalized; ``gen.'': runs that reached 99\% held-out accuracy / runs.}
+\label{tab:scope}
+\input{tab_e4.tex}
+\end{table}
+
+\begin{table}[h]
+\centering\scriptsize
+\caption{E3 gate check, one row per (n, d) cell: whether the width is below or above the random-label capacity at that $n$ (random-label fit rate $<0.5$ or $\ge0.5$), and the true-label outcome (E1): fraction of seeds that fit (99\% train accuracy), fraction that generalize, medians of $T_\text{train}$ and $T_\text{val}$ (``--'' if half or more censored) and the median $\rho$ over the generalizing runs (a single run in most cells with true gen.\ $=0.25$).}
+\label{tab:e3gate}
+\input{tab_e3_gate.tex}
+\end{table}
+
+\begin{table}[h]
+\centering\scriptsize
+\caption{E3: bracket of the number of parameters $N$ at which 50\% of the seeds reach 99\% train accuracy, from the grid widths $d\in\{8,12,16,24\}$ ($N=1\,648$, $3\,048$, $4\,832$, $9\,552$); $(a,b]$: below $a$ the fit rate is $<0.5$ at the next smaller width, from $b$ on it is $\ge0.5$ at every larger width; ratio: random-label lower end divided by true-label upper end.}
+\label{tab:e3brackets}
+\input{tab_e3_brackets.tex}
+\end{table}

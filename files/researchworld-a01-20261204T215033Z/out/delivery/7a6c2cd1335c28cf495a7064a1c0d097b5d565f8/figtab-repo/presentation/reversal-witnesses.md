@@ -1,0 +1,2 @@
+- helm: `Gemini 1.5 Pro (002) | google_gemini-1.5-pro-002`, 0–20 score points, `reversal_joint`.
+- openllm: `JungZoona_T3Q-Qwen2.5-14B-Instruct-1M-e3_bfloat16`, 0–20 score points, `reversal_needs_infeasibility`.

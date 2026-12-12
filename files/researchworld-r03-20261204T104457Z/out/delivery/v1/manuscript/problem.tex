@@ -1,0 +1,26 @@
+\section{Whole-task prediction with a fixed budget}
+\label{sec:method}
+
+Let $X\in\mathbb{R}^{M\times N}$ be a historical matrix with partially observed entries. A row represents one model and a column represents one evaluation task under a fixed scoring protocol. Before observing scores for a new model, choose a nonadaptive probe panel $S$ of at most $k$ tasks from a known roster. Let $O\subseteq S$ be the probes whose scores are available. The predictor receives $x_O$ and must estimate each target score $x_t$ for $t\notin S$. The budget counts attempted whole tasks, not examples or compute. A measured target is used only for evaluation, not prediction.
+
+\paragraph{Score predictor.}
+For each task we estimate a historical mean $\mu$ from observed scores. To estimate $C$, we average products of mean-centered scores over co-observed task pairs, attenuate entries with little common support, and regularize the diagonal and eigenvalues (Appendix~\ref{app:implementation}). For a target set $T$ the linear predictor is
+\begin{equation}
+  \widehat{x}_T(O) = \mu_T + C_{TO} C_{OO}^{-1}(x_O-\mu_O).
+  \label{eq:decoder}
+\end{equation}
+We clip predictions to the score range. When $O$ is empty, the prediction is the historical mean of each task. The decoder does not receive the new model's lineage, architecture, size, or training cost.
+
+\paragraph{Selecting probes by historical transfer.}
+Within the history available for a new model, hold out groups of related models and fit a separate decoder on the remaining rows for each validation fold. For a candidate panel $S'$, predict the recorded targets of each validation row using only the scores of its available probes. Let $L_g(S')$ be the mean squared error in family $g$, averaging over target cells within a row and then over rows. Compare this loss with the zero-query decoder evaluated on exactly those target cells. Define
+\begin{align}
+ d_g(S') &= \frac{L_g(S')-L_g(\varnothing)}{L_g(\varnothing)+\tau^2}, \label{eq:relative}\\
+ J_\lambda(S') &= (1-\lambda)\operatorname{mean}_g d_g(S')
+              + \lambda\operatorname{TopMean}_{25\%,g}d_g(S'). \label{eq:selector}
+\end{align}
+Here $\tau=0.02$ on the unit score scale bounds the denominator away from zero, and $\operatorname{TopMean}_{25\%}$ averages the worst quarter of the equally weighted family losses, with fractional mass at the cutoff. This empirical upper-tail objective draws on conditional value at risk and work on group robustness~\citep{rockafellar2000cvar,sagawa2020groupdro}; it does not guarantee robustness to new groups. A positive $d_g$ means that adding the panel worsens squared error. Starting from the empty panel, add the probe that minimizes $J_\lambda$ at each step. The \emph{family-tail} selector uses $\lambda=0.5$; the \emph{family-mean} selector uses $\lambda=0$. For prediction we fit one decoder on the full history available to the evaluator, rather than using a family-specific decoder for the new model.
+
+With disjoint probe and target sets, changing $S'$ cannot change which outcomes are scored. For an operational panel, any task is eligible as a probe, and each trial candidate is scored against its own unqueried complement. Its zero-query reference is restricted to the same complement. Rows without a recorded target do not contribute to the candidate loss. This objective targets accuracy on what the panel leaves unmeasured; it is not a direct comparison on identical tasks.
+
+\paragraph{Panel and decoder controls.}
+The pooled selector greedily minimizes fitted residual prediction variance (no validation replay). On fixed targets it ranks additions by the fitted gain derived below. We also compare to a random nested panel, a ranking by mean absolute fitted correlation to the targets, and a diversified panel that maximizes the sum of each target's best absolute correlation with a probe. All four use the same covariance decoder. To isolate the effect of holding out historical families, we replace those folds with row-held-out folds of matched sizes but retain the same family weights, mean objective, and replay of available probes. To isolate the decoder, we hold the probes fixed and use a tuned low-rank score model, plus its rank-one restriction (Appendix~\ref{app:implementation}). The no-query task mean and task median are reference predictors.

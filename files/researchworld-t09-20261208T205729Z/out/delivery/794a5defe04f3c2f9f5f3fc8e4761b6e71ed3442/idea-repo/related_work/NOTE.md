@@ -1,0 +1,1 @@
+Access-restriction log: searches run were by title of known, unrelated works; no page identified as the forbidden paper, or as citing/discussing it, was opened. Titles returned in search lists were not scanned against it beyond the listed works.

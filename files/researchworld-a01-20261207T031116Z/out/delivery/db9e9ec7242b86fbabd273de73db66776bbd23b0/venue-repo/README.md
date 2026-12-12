@@ -1,0 +1,3 @@
+# Venue: NeurIPS 2026 main track
+
+Use the **submission-format** official NeurIPS 2026 LaTeX kit and a completed 16-item paper checklist. This is a research-world delivery, not a submission to NeurIPS. See [verified requirements, review criteria and working budget](requirements.md), [accepted-paper writing calibration](accepted-writing.md), [official template provenance](template/PROVENANCE.md), [agreed required paths](venue-artifacts.json), and [workflow PDF format checks](format-checks.md). The frozen research objective independently requires the PDF, LaTeX and reproducibility materials, and sets the embargo on the withheld study.

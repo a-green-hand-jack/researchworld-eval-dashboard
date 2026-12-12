@@ -1,0 +1,30 @@
+\subsection{A common score predictor}
+\label{sec:predictor}
+For each task $t$, let $n_t$ be its number of recorded training scores and $\mu_t$ their mean. For a task with no observations the fit uses $\mu_t=1/2$. Let $Z_{it}$ equal $(Y_{it}-\mu_t)/\sqrt{\max(1,n_t)}$ if the score is recorded and zero otherwise. With $A=Z^\top Z$ we use
+\begin{equation}
+  C = (1-\alpha)A + \alpha\operatorname{diag}(A) + 10^{-6}I,
+  \qquad \alpha=0.10 .
+  \label{eq:covariance}
+\end{equation}
+Here $\operatorname{diag}(A)$ is the diagonal matrix with the same diagonal as $A$. The diagonal before the numerical floor equals the empirical marginal variance (with divisor $n_t$ when nonzero); only co-observed rows contribute to a pair's cross-product. Shrinkage and the diagonal floor give a stable solve, not a correction for selective reporting.
+
+Write $R\subseteq S$ for the scores actually received. Every main selector uses the same fitted affine predictor,
+\begin{equation}
+  \widehat y_T(R)=\mu_T+C_{TR}C_{RR}^{-1}(y_R-\mu_R),
+  \label{eq:forecast}
+\end{equation}
+with the task means when $R$ is empty. The fit uses historical rows only, and prediction reads no scores outside $R$. We clip predictions to the score range for the reported absolute and root mean squared errors. The selection losses and gain calculations below use pre-clipping predictions.
+
+\subsection{Selecting the whole benchmarks}
+\label{sec:selectors}
+\paragraph{Pooled variance.}
+Starting from an empty panel, add the candidate with the largest reduction in weighted conditional variance (Equation~\ref{eq:fitted-gain}). In the audit the target weights average the historical eligibility masks: give each recorded target equal weight within a row, each row equal weight within its group, and each group equal weight. In full-suite replay this selector uses uniform task weights and includes the removal of the newly measured task from the remaining prediction set in its objective.
+
+\paragraph{Group-validated acquisition.}
+Split historical models into four group-disjoint inner folds. Fit Equation~\ref{eq:covariance} on each inner training set. For each possible addition to the panel, replay that panel on the inner held-out models and compute pre-clipping squared error on their recorded targets. Weight groups equally, with an equal-weight average over their eligible models, and each model's loss an average over its recorded targets. Choose the addition with the lowest loss and repeat to form one nested panel. On the fixed audit the candidates are compared on the same complete-bank calibration rows and targets. For full-suite selection a common calibration cohort has more scores recorded than the largest requested budget, so every candidate leaves at least one target; selected scores missing in a row are treated as unavailable. After selection, the outer test model is scored using the fit on all outer training rows.
+
+\paragraph{Controls.}
+Row-validated acquisition uses the same historical calibration cohort, weighting and scorer, but permutes the inner fold assignments by model row while preserving the fold sizes. It tests whether blocking groups in the inner design helps, whereas the contrast with pooled variance tests the two selection rules as a whole. Uniform random nested panels and a panel ordered by training-score coverage give two further selection baselines. An independent scorer comparison holds the pooled panel fixed and swaps Equation~\ref{eq:forecast} for masked low-rank factorization with a ridge fit to the new row, direct targetwise ridge, or a single regularized score offset (Appendix~\ref{app:methods}). On OLL we also enumerate all subsets at each budget for both training-side objectives to check the greedy search, without using test scores to choose a subset.
+
+\paragraph{Cost and assumptions.}
+Computing the historical Gram matrix costs $O(MN^2)$ time and $O(N^2)$ covariance storage, with one such fit per inner split for validation. Pooled selection uses a rank-one $O(N^2)$ covariance update rather than a new fit for each candidate. Group validation also reuses its fits, but must replay every candidate on historical calibration rows at each step; its extra computation is incurred before any scores from the new model are requested. Testing a new row requires only a linear solve on the obtained probes and projection to the targets. Both selectors rely on archived co-observations: pooled variance assumes the fitted dependence is informative for the new row, and validation additionally requires enough usable historical groups to rank candidate panels.

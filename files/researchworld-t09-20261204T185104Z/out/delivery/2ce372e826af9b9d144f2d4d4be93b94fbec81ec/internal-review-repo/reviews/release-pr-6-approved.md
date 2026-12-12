@@ -1,0 +1,7 @@
+# Release approval — experiment-repo PR #6
+
+**Head:** `118be24a60ca7f6134687f8aa25af32bed2e6e0f`. Reviewed the system-built `document:main/document.pdf` with this exact `main/built-from`. **Approved for release.**
+
+The checklist’s historical Papers With Code address is preserved as text and no longer creates a PDF Launch action. I checked the approved PDF from page 1: extractable text and all rendered pages match the preceding version, with only the erroneous annotation removed. All 78 internal link actions point to existing pages, the 23 URI annotations remain intact, and the checklist and seven Letter-size content pages are unchanged. At source, the only change since the preceding reviewed head is the checklist command. The three earlier reporting findings remain closed, as documented in `release-pr-6-r2.md`.
+
+The strongest objections and the evidence answering them are recorded in `release-pr-6.md`: the contribution is the degree-controlled example and subgroup-specific support diagnostic rather than the elementary risk identity alone; the paired density/scale and fixed-mask challenges test distinct explanations; design-based and regression comparators are interpreted under their own assumptions; uncertainty is conditional on the studied graphs and availability, not transport; and the main displays and appendix now report denominators precisely. No finding holds this release. A final review will assess its offered head and complete released artifact set, including any preflight analysis introduced after this release head.

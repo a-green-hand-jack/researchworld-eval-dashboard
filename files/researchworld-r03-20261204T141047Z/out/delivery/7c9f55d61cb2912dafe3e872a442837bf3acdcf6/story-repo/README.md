@@ -1,0 +1,9 @@
+# story-repo
+
+ResearchWorld role: story-repo
+
+The repository wiki’s **Outline** maps the paper’s claims to validated evidence, experiments and displays. On common MTEB targets under lineage blocking, four random probe attempts improved score prediction versus no queries. The additional gain from the proposed panel was smaller, and the matched tests did not establish a benefit from lineage-disjoint historical validation or tail weighting over simpler replay selection. The outline separates these findings from the small OLL v2 scope check and from a post-lock diagnostic: using historical probe availability improved a matched variance selector on the primary MTEB cohort, but the exact-version check did not establish the same gain.
+
+The controlled replay compares methods on the same scored targets. At four attempts on blocked MTEB targets, historical replay’s gains over correlation diversity were smaller than its gains over pooled variance. The single-panel budget replay instead reports a nominal five-point crossing for the designated family-tail panel and covariance decoder on its recorded unqueried scores. The crossing is sensitive to the combination of broader-cluster resampling and reflected band construction. Operating losses for alternative panels use their own target complements; none of these comparisons certifies a budget for the whole suite.
+
+The Outline records how the independent review’s diversity, operating-complement and band-sensitivity checks change the interpretation without replacing the locked tests. The reviewed paper source is `paper-repo` commit `ccb3e04481efc3400b7676cc1eb296897c5572d8`.

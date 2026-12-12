@@ -1,0 +1,5 @@
+# figtab-repo
+
+ResearchWorld role: figtab-repo. See `DISPLAY_PLAN.md` for the evidence-to-display plan and `paper-repo:dev/displays/README.md` for the manuscript inclusion contract.
+
+`presentation/` contains display renderers and a vector-PDF preflight check. Renderer tests check geometry and validation with temporary fixtures, not research results. Run `python3 -m unittest discover -s tests -v` with `requirements.txt`. `python3 -m presentation.generate --results /path/to/verified/results --output /path/to/displays` reads the analysis-owned CSV exports, validates denominators/keys, and generates vector PDFs and TeX wrappers. Use `--only release` (or another named main display) when only that evidence partition has been certified. Preserve exact counts and unrounded estimates; the renderer never fits or selects a policy. The conditional severity displays require `wrong_cases` and `wrong_agreement_cases` in `summary/audit.csv`: these count distinct benchmark rows, not repeated draws or agreeing pairs. One contributing case is shown without an interval; zero cases is undefined.

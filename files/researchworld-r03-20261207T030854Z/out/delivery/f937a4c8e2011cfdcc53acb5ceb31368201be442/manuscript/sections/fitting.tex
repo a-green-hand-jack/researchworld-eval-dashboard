@@ -1,0 +1,27 @@
+\section{Fitting and Panel Construction Details}\label{app:fitting}
+
+\paragraph{Affine fit and tuning.}
+Let $w_i$ be the family-balanced row weights for a fitting history, and $m_{it}$ the valid-cell indicator for task $t$. For entries with sufficient support the second moment is
+\begin{equation}
+ C_{uv}=\frac{\sum_{i:\,m_{iu}m_{iv}=1}w_i(x_{iu}-\hat\mu_u)(x_{iv}-\hat\mu_v)}
+ {\sum_{i:\,m_{iu}m_{iv}=1}w_i},
+ \qquad
+ \hat\mu_t=\frac{\sum_{i:\,m_{it}=1}w_i x_{it}}{\sum_{i:\,m_{it}=1}w_i}.
+\end{equation}
+A task with no historical observations does not admit this fit. We set $C_{uv}=0$ when fewer than three rows jointly observe $u$ and $v$, including for diagonal entries. We shrink toward the diagonal matrix $D$ with $D_{tt}=C_{tt}$, forming $(1-\alpha)C+\alpha D$, and lift eigenvalues smaller than $\max\{10^{-8},10^{-5}\max_t C_{tt}\}$ to that floor. The search grid for $\alpha$ is $\{0,.02,.05,.1,.2,.4,.7,1\}$. We tune on three grouped splits of each fit's history, using complete validation rows and a common score-independent set of up to six hypothetical panels at each distinct budget among one run, the primary budget, and twice the primary budget capped at $N-1$. The criterion is clipped family-balanced MSE averaged over the mask trials. If this decoder-tuning split has insufficient complete validation rows or misses a task in a fitting partition, the affine decoder uses fixed $\alpha=.2$ where fitting is supported. This does not supply missing validation rows for the selector or reference comparison.
+
+\paragraph{Independent low-rank fit and placement.}
+LR-QR learns a subspace by a weighted, rank-capped Soft-Impute iteration \citep{mazumder2010softimpute}. After centering scores by task and scaling each row by $\sqrt{m w_i}$ for $m$ fitting rows, it iteratively replaces unobserved values by the previous low-rank reconstruction while retaining the observed residuals. Each step keeps at most the candidate rank and soft-thresholds singular values by a fraction of the largest singular value of the zero-filled initial matrix. It uses the last iterate if the cap of 120 steps is reached. The surviving right singular vectors form the task loading matrix $V$. For the new model, the score residual on $S$ is regressed on the rows $V_S$ with penalty $\lambda\|z\|_2^2$ on the latent vector $z$, and the forecast on $T$ is $\operatorname{clip}_{[0,1]}(\hat\mu_T+V_T z)$. Training selects rank from $\{1,2,3,5,8,12,16\}$ subject to fitting capacity, threshold fraction from $\{0,.025,.08,.2\}$, and $\lambda$ from $\{.003,.012,.05,.2,.8\}$ on the same split-local validation rows and probe masks as the affine decoder. If tuning the low-rank fit is unsupported, it does not fall back to the affine decoder.
+
+For placement, pivoted QR acts on the transpose of the loadings of the eligible candidates. After reaching their effective rank, a new candidate with loading $v_b$ is chosen to maximize
+\begin{equation}
+\log\!\left(1+v_b^\top\bigl(\lambda I+ V_S^\top V_S\bigr)^{-1}v_b\right),
+\label{eq:ridge-placement}
+\end{equation}
+the increase in regularized log determinant. This continues placement beyond the numerical rank, when ordinary QR provides no remaining nonzero pivot. The criterion optimizes information in the ridge system, not predictive MSE on a test row.
+
+\paragraph{Reference and random panels.}
+Each outer history has its own grouped reference splits. All contenders use only the training portion of each such split to tune their decoders and select panels. They are compared on the same complete validation rows at $k=4$ for MTEB and $k=2$ for OLL, each with its own unrun targets. Within each suite the reference policy's method is the one with the lowest family-balanced validation MSE for that history. We retain that method identity and the history-local fitted decoders in the fixed-target audit, changing only panel selection under the acquisition restriction. The random comparison draws 32 nested uniform task orders on MTEB and enumerates subsets on OLL; we average losses, not predicted scores, over panels at a budget.
+
+\paragraph{Fit diagnostics.}
+On the ordinary MTEB deployment pipeline, 621 of 1{,}680 low-rank basis completions during tuning reached the 120-iteration cap without meeting the relative stopping threshold of $2\times10^{-5}$. Two of 20 selected completions reached the cap, both in nested reference fits; none of the five outer LR-QR fits did. No OLL completions reached the cap. These are finite-iteration fits used in the analysis, not failed trials that were excluded. No recorded Gaussian fit used the default shrinkage fallback.

@@ -1,0 +1,55 @@
+\section{Methods}
+\label{sec:methods}
+
+Every method below is fitted on source records only and runs through one code path on the same binary matrices; Figure~\ref{fig:setting} (Appendix~\ref{app:designs}) sketches the setting and the estimator family.
+Methods that carry the name of a published method are our re-implementations in this common frame, not the authors' code.
+
+\subsection{Designs: which items to ask}
+\label{sec:designs}
+Each design returns $n$ item indices and weights summing to one; all are built from source records only (full definitions in Appendix~\ref{app:designs}).
+\emph{Random}: uniform without replacement.
+\emph{Difficulty strata} (\textsf{strat}): items sorted by source accuracy are cut into $n$ equal-count strata and one item is drawn from each.
+\emph{Latent strata} (\textsf{latent}): $k$-means clusters of the items' coordinates in a four-dimensional latent-factor model, proportional allocation.
+\emph{Unequal probability} (\textsf{uneq}): inclusion probabilities half uniform, half proportional to the source residual spread, with normalised inverse-probability weights.
+\emph{Anchor} (\textsf{anchor}): the item nearest each of $n$ $k$-means centres on the principal components of the source columns, weighted by cluster size \citep{vivek2024anchor}.
+\emph{Information} (\textsf{info}): the $n$ items with the largest Fisher information under the four-dimensional model \citep{kipnis2025metabench}.
+Randomised designs are drawn $10$ times per split ($40$ in the single extrapolation split), anchor $3$ times and information once.
+
+\subsection{Predictors and the residual weight}
+\label{sec:lambda}
+\paragraph{Working model.}
+A logistic latent-factor model fitted on the source matrix gives $\Pr(x_{sj}=1)=\sigma(\theta_s^{\top}v_j+b_j)$ with $\theta_s,v_j\in\mathbb R^k$; the Rasch model fixes $k=1$ and $v_j=1$.
+It minimises the summed cross-entropy plus $\frac12\lVert\theta\rVert^2+\frac12\lVert v\rVert^2+\frac{0.1}{2}\lVert b\rVert^2$ by $300$ Adam steps (learning rate $0.08$, multiplied by $0.4$ every $100$ steps).
+The abilities of the sources define a Gaussian prior $\mathcal N(\mu,c\Sigma)$ with their mean $\mu$, covariance $\Sigma$ and a scale $c\in\{1,8\}$.
+For a new model, the ability $\hat\theta$ is the maximum a posteriori value given its answers on $I$, with item weights $n w_j$, by ten damped Newton steps; $\hat p_j=\sigma(\hat\theta^{\top}v_j+b_j)$.
+
+\paragraph{Residual-weight family.}
+With $\hat f=\frac1N\sum_{j=1}^N\hat p_j$ (the model's mean prediction over all items) and $\bar r=\sum_{j\in I}w_j(x_{tj}-\tilde p_j)$ (the weighted mean residual on the sample), the estimate is
+\begin{equation}
+\hat y_t(\lambda)=\hat f+\lambda\,\bar r .
+\label{eq:lambda}
+\end{equation}
+Here $\tilde p_j$ is a cross-fitted prediction: the $n$ sampled items are split at random into $K=5$ folds, the ability is re-fitted on the other four folds (weights renormalised), and $\tilde p_j$ is its prediction on the held-out fold.
+The weight $\lambda=0$ is the \emph{pure model}; $\lambda=n/N$ is \emph{p-IRT}: with equal weights and the in-sample residual it equals $\frac nN\bar x_I+\frac1N\sum_{j\notin I}\hat p_j$, that is, answered items count as observed and the others are predicted \citep{maiapolo2024tiny}; $\lambda=1$ is the \emph{difference estimator} of model-assisted survey sampling \citep{sarndal1992model}, unbiased under random items whatever the model.
+We also use $\hat\lambda$ chosen on the sources from $\{0,n/N,0.25,0.5,1\}$ (Section~\ref{sec:tuning}).
+\emph{In-sample} variants replace $\tilde p_j$ by $\hat p_j$ from the full-sample ability; this residual is smaller than the error on unqueried items by construction and for a maximum-likelihood ability can vanish, which is why we cross-fit; whether it matters here is tested in Sections~\ref{sec:synthetic} and~\ref{sec:lambdaexp}.
+
+\subsection{Tuning on the sources}
+\label{sec:tuning}
+All hyper-parameters are chosen from source records only, by replaying the regime inside the sources: one fold of a four-fold split of the sources, made by the rule of the outer regime, serves as inner targets and the rest as inner sources; three draws of random items at $f=5\%$ are made, and the candidate with the smallest MAE on the inner targets is kept.
+The same $f=5\%$ replay is used for every budget.
+Candidates are the model class (Rasch, or $k\in\{2,4,8\}$) and the prior scale $c\in\{1,8\}$, chosen separately for the pure model, p-IRT, the difference estimator and for $\hat\lambda$ (over the weight grid); for the baselines of Section~\ref{sec:baselines}, the ridge penalty ($10^{-3}$ to $10$, five values) and the number of neighbours of kNN ($3,5,10,20$).
+
+\subsection{Baselines}
+\label{sec:baselines}
+Four published methods are re-implemented as a design plus an estimator:
+Anchor Points (\textsf{anchor} items, weighted sample mean) \citep{vivek2024anchor};
+a tinyBenchmarks-style method (\textsf{anchor} items, p-IRT) \citep{maiapolo2024tiny};
+a metabench-style method (\textsf{info} items, pure model) \citep{kipnis2025metabench};
+and an assessor-style method (random items, ridge regression from the new model's answers on $I$ to full accuracy, fitted on the sources) \citep{pacchiardi2024100}.
+Simple references on random items are the source mean (\textsf{const}), a linear calibration of source accuracy on weighted sample accuracy, the ridge regression, and $k$ nearest sources by agreement on $I$ (averaging their accuracy).
+Appendix~\ref{app:sanity} checks the re-implementations against random items on the development benchmarks.
+
+\subsection{Reference lines}
+For a target with accuracy $y$, the expected absolute error of the random-items mean is computed exactly from the hypergeometric distribution of the number of correct items among $n$ drawn from $N$ with $yN$ correct; averaged over targets it is the \emph{SRS formula}.
+For context, we also draw a model-conditional reference, $\sqrt{2/\pi}\,\sqrt{\sum_j\hat p_j(1-\hat p_j)}/N$ with the ability fitted on the target's complete record (the expected absolute error, under a Gaussian approximation, if the model were correct), and give an adaptive reference that queries items sequentially (Appendix~\ref{app:adaptive}); neither is part of the one-shot comparison.

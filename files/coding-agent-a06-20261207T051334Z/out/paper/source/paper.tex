@@ -1,0 +1,216 @@
+\documentclass{article}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{booktabs,placeins}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{hyperref}
+\usepackage{icml2026}
+\newtheorem{proposition}{Proposition}
+\setcounter{dbltopnumber}{3}
+\newcommand{\E}{\mathbb E}
+\newcommand{\Pp}{\mathbb P}
+\newcommand{\pp}{\,\mathrm{pp}}
+\newcommand{\numclaim}[5]{#3}
+\input{generated/numbers.tex}
+\icmltitlerunning{What Does a Benchmark Score Mean After Automatic Tuning?}
+\begin{document}
+\twocolumn[
+\icmltitle{What Does a Benchmark Score Mean After Automatic Tuning?\texorpdfstring{\\}{\space}A Paired Audit of the Selected LLM Pipeline}
+\begin{icmlauthorlist}
+\icmlauthor{Anonymous Authors}{anon}
+\end{icmlauthorlist}
+\icmlaffiliation{anon}{Anonymous Institution}
+\icmlcorrespondingauthor{Anonymous Author}{anon.email@domain.com}
+\icmlkeywords{LLM evaluation, benchmark reuse, winner's curse, sample splitting}
+\vskip 0.3in
+]
+\printAffiliationsAndNotice{}
+\label{audit:first}
+
+\begin{abstract}
+A benchmark score can be both the objective that picks an LLM configuration and the number used to justify deploying it. We measure the resulting optimism separately from the benefit of tuning. Using newly run Qwen2.5 inference on \RealRows{} MMLU-Pro questions, we repeatedly search over fixed banks of answer-decoding policies and evaluate the same winner on all questions withheld from search. Searching \(64\) policies on \(128\) questions inflates the reused score by \PrimaryGap{} percentage points on average (95\% Monte Carlo interval \PrimaryInterval{}); the mean gain over the default is \ReuseGain{} points on search and \TrueGain{} on withheld questions. We compare a selection-only bootstrap correction and exact simultaneous inference with a one-shot audit of the full-search winner and an equal-question-budget split that can select a different winner. A fresh audit removes optimism in expectation under its sampling design and reduces absolute error for the full-search winner in this experiment. Of \CallTwo{} reuse claims of at least a two-point gain, \FalseTwo{} do not meet that threshold on withheld questions. Known-truth simulations isolate candidate dependence and quantify the coverage and width costs of accounting for selection. An evaluation should report which questions chose the winner, which scored it, and whether the reported score refers to the configuration actually selected for deployment.
+\end{abstract}
+
+\section{Introduction}
+An automated tuner returns a configuration and often a number: the highest observed score. If every configuration faced the same questions, the comparison can look fair, and the dataset can still be unchanged from the published benchmark. Neither property makes the winning score an out-of-sample estimate. Random fluctuations across questions influence which configuration supplies the headline number. Some apparent improvement may be real; some may be the product of taking the maximum. Subtracting a default score on the same questions controls their overall difficulty but does not undo the selection.
+
+This matters for decisions, not just for point estimates. A lab might ship a longer pipeline because it cleared an accuracy hurdle, or declare that tuning made it better than a default. A fresh assessment is the standard repair, but there are two ways to obtain one: buy fresh questions after running the full search, or spend part of the original budget on assessment. The second option changes both the search and what is being estimated. An unbiased estimate of a different configuration does not retrospectively verify the original winner.
+
+We study a fixed, fully crossed candidate bank. Each trial records a winner, its reused score, its score on the unsearched questions, and the corresponding values for the unchanged default. The design supports three contrasts: (i) optimism as search size and bank size vary, including a no-search control; (ii) how often a positive or practically sized headline gain fails to replicate on the reference questions; and (iii) how alternative reports trade off estimation error, interval width, and the accuracy of the configuration ultimately selected. We pair reports on the same search draws and use independently generated simulation trials to distinguish a bigger bank from more independent candidate errors. Our contribution is the paired evaluation and the separation of reporting and deployment targets, not a new general post-selection interval or a faster search algorithm.
+
+\section{Related Work}
+\paragraph{Choosing versus evaluating an LLM pipeline.} DSPy and MIPRO implement search over structured programs, instructions, and demonstrations \citep{khattab2024dspy,opsahl2024mipro}. Best-arm methods address the cost of finding a good prompt from a bank \citep{shi2024efficient}. We take the search rule as given and ask what its output score measures. Prompt formatting can substantially affect accuracy \citep{sclar2024}, and PromptEval estimates a distribution or quantiles across prompt variants from sparse observations \citep{polo2024}. The upper quantile of a prompt distribution, the best true accuracy in the bank, and the accuracy of the \emph{one configuration selected on a particular sample} are different quantities. We target the last. Our experiment tunes decoding, not instructions or demonstrations; it isolates the selection and reporting stages without trying to reproduce those optimizers.
+
+\paragraph{Inference after data reuse.} The statistical estimand is closely related to \citet{andrews2024}: inference on the selected winner rather than identification of the truly best candidate. Their conditional and hybrid procedures exploit an approximately Gaussian experiment; sample splitting and simultaneous projection are established alternatives. We apply the latter logic to binary counts under explicit finite-population randomization and compare them on a shared matrix of actual LLM answers. We do not implement or claim to outperform Gaussian conditional/hybrid inference. For the harder problem of repeatedly revealing information about a holdout, privacy-based mechanisms and leaderboard protocols can preserve validity under forms of adaptation \citep{dwork2015,blum2015}. Our held-out reports are one-shot; our same-data intervals do not protect against changing the bank after observing its scores.
+
+\section{Targets and Reporting Rules}
+\label{sec:method}
+\paragraph{Search, score, and deployment.} For item \(i\) and candidate \(j\), let \(Y_{ij}\in\{0,1\}\) denote correctness. The bank of \(K\) fixed candidates includes the default \(j=0\). Let \(S\) be a uniformly sampled search set of size \(n\), \(s_j(S)=\sum_{i\in S}Y_{ij}/n\), and \(J=\arg\max_j s_j(S)\) with ties broken by bank order. The reused report is \(R=s_J(S)\). For a finite panel \(P\) of size \(N>n\), our target is the exact unsearched accuracy
+\begin{equation}
+ u_j(S)=\frac{1}{N-n}\sum_{i\in P\setminus S}Y_{ij}.
+ \label{eq:target}
+\end{equation}
+In an i.i.d. model with fresh questions, replace \(u_j(S)\) by \(p_j=\E Y_{ij}\). Both targets refer to the pipeline selected by \(S\), not to the oracle. Let \(\Delta_S=s_J-s_0\) and \(\Delta_U=u_J-u_0\). If the report presents a win over default, we check whether \(\Delta_U>0\); if it presents a gain of at least 2 points, we check whether \(\Delta_U\geq 0.02\). We count ties separately from strict reversals. These are deterministic decision rules on point estimates, not significance tests. The 2-point threshold is illustrative (one extra correct answer per 50), not an asserted deployment cost.
+
+\paragraph{What produces optimism?} Write \(\theta_j=N^{-1}\sum_{i\in P}Y_{ij}\) and \(e_j=s_j-\theta_j\). For finite sampling,
+\begin{equation}
+ R-u_J=\frac{N}{N-n}e_J,
+ \qquad \Delta_S-\Delta_U=\frac{N}{N-n}(e_J-e_0).
+ \label{eq:identity}
+\end{equation}
+The multiplier is absent in the i.i.d. case with \(\theta_j=p_j\). Let \(j^*\) maximize \(\theta_j\). Maximization and unbiased fixed-candidate scores give \(\E R\geq\E s_{j^*}=\theta_{j^*}\geq\E\theta_J\). Hence the mean gap is nonnegative, although it can be negative on a particular draw. The expected inflation in the default-relative gain is the same as for absolute accuracy, because \(\E e_0=0\). Crucially, the random part that matters is the \emph{difference} with the anchor, not how hard a question is for every policy. For \(v=\max_j \operatorname{Var}(Y_{ij}-Y_{i0})\) under uniform item sampling (or the i.i.d. law),
+\begin{equation}
+ 0\leq \E e_J\leq \sqrt{\frac{2v\log K}{n}}+\frac{2\log K}{3n}.
+ \label{eq:bound}
+\end{equation}
+The proof in Appendix~\ref{app:math} does not assume candidate independence. If all policies agree on every item, the optimism is exactly zero, regardless of \(K\); the bound is not meant to be sharp in that case. Conversely, when all \(p_j=p\) and candidates are independent, the gap has the exact expectation \(n^{-1}\sum_{x=0}^{n-1}[1-F_{n,p}(x)^K]-p\), with \(F_{n,p}\) the binomial CDF. The two cases explain why counting trials without knowing how their errors co-vary is inadequate.
+
+\paragraph{Comparison on the full-search winner.}
+\emph{Reuse} reports \(R\). \emph{Corrected} resamples entire rows with replacement inside \(S\), reruns the same search in every resample, and subtracts the resample winner's in-resample advantage over its original \(S\) score, averaged across resamples:
+\begin{equation}
+ R_{\rm bc}=R-\frac1B\sum_{b=1}^{B}\big(s_{J_b}(S_b)-s_{J_b}(S)\big).
+ \label{eq:boot}
+\end{equation}
+This is a point correction, not a coverage guarantee. It bootstraps an empirical distribution that may overstate how strongly the winner is separated from its rivals, and does not explicitly account for the finite complement factor in Eq.~\eqref{eq:identity}. It uses no new labels and is not clipped. \emph{Fresh audit} freezes \(J\), then measures it on a new sample \(A\), drawn uniformly from \(P\setminus S\) (or independently from the deployment law). It reports \(s_J(A)\); to report a gain, it also scores the default on exactly those audit questions. It does not replace \(J\) after scoring.
+
+\begin{proposition}[Audit validity]\label{prop:audit}
+Conditional on the search information and the fixed panel, the fresh audit report is unbiased for \(u_J(S)\). The equal-tail hypergeometric interval formed on its audit count covers \(u_J(S)\) with conditional probability at least \(1-\alpha\). For i.i.d. audit items from the target law, the analogous binomial interval covers \(p_J\) conditionally.
+\end{proposition}
+The same conditional unbiasedness applies to a paired gain. The interval covers accuracy, not a gain or the event of choosing a good winner. A policy may be chosen by a more adaptive rule than ours and the assertion still holds if \(A\) was inaccessible to the entire search and the target sampling law is maintained.
+
+\paragraph{Comparison at a fixed question budget.}
+\emph{Budget split} uses the first \(n/2\) questions of the same randomly ordered search set to choose its winner and the other half to audit it. Its target is the accuracy of its own winner on all items not used in \emph{its} search. Under i.i.d. sampling, it is the true accuracy of that new winner. We compare both the error of each report for its own target and the difference in target accuracies. This matches the count of labeled questions against reuse and corrected reporting, not the number of policy evaluations. A fresh audit keeps all \(n\) search questions and uses \(n\) more for assessment in our grid.
+
+\paragraph{No-new-data intervals.} A naive Wilson interval treats the winner as if it were fixed before search. As a valid fixed-bank comparator, we instead invert both tails of each candidate's search count with level \(\alpha/K\) and take the interval for \(J\). In finite panels each inversion first gives an interval for the total successes on \(P\); we subtract the observed \(S\) successes and divide by \(N-n\). By the union bound, this has \emph{unconditional} coverage at least \(1-\alpha\), regardless of dependence among policies in the fixed bank. Unlike a fresh audit, the argument does not establish this coverage conditional on which winner was picked. We also compute distribution-free Hoeffding intervals under the same accounting; the exact count intervals are the principal comparison for width. Neither same-data interval procedure makes \(R\) unbiased.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{generated/real.pdf}
+\caption{Automatic decoding-policy search on MMLU-Pro. (a) Average optimism in the selected policy's absolute score. (b) Average gain over the fixed zero-offset default on search and unsearched questions, for \(n=128\). Markers use all \RealRepeats{} assignments per cell on the fixed \RealRows{}-item panel. Bars are pointwise 95\% Monte Carlo intervals on the means; horizontal offsets in (b) separate the methods at the same \(K\).}
+\label{fig:real}
+\end{figure*}
+
+\section{Experimental Design}
+\label{sec:exper}
+\paragraph{Real inference and the frozen bank.} We ran the official Q4\_0 GGUF of Qwen2.5-0.5B-Instruct \citep{qwenmodel} locally on MMLU-Pro \citep{wang2024mmlu}. We removed exact normalized question-text duplicates and normalized matches to the official validation questions before drawing the panel, then used the original choices in their published order. Each item was passed to the model with a chat-framed instruction to answer using one letter. We used raw next-token logits restricted to the allowed letter tokens, without chain-of-thought, few-shot demonstrations, or access to the gold labels during inference. The constrained response is the letter maximizing the policy's score, not the first letter parsed from a free-form generation. If \(z_{i\ell}\) is the logit for option \(\ell\) on item \(i\), pipeline \(j\) chooses the maximum of
+\begin{equation}
+ z_{i\ell}+\beta_{j1}\mathbf{1}_{\ell=1}+\beta_{j2}\mathbf{1}_{\ell=m_i}+\gamma_j L_{i\ell},
+ \label{eq:decoder}
+\end{equation}
+where \(m_i\) is the option count and \(L_{i\ell}\) is the within-item standardized log of one plus option character length (zero if constant). Both offsets range over \(\{-1.5,-0.5,0,1.5\}\), and the length slope ranges over \(\{-1,-0.4,0,0.8\}\). The \(4^3\) policies share one model forward pass per item. The all-zero default comes first and others follow a seeded permutation. We take nested bank prefixes \(K\in\{1,8,32,64\}\) and search sizes \(n\in\{32,128,512\}\). The primary cell is \((128,64)\). This is a real automatic search of one-call LLM decoding programs; it does not vary prompt wording or make separate LLM calls for each candidate.
+
+\paragraph{Real reference and pairing.} On the reported \RealRows{}-item panel (\PanelName), we generate \RealRepeats{} ordered draws per cell, sharing each draw across bank sizes and reports. Selection and bootstrap access only search rows. The audit rows must be disjoint from search on the same draw. The reference is the exact score of each selected policy on all unsearched rows, computed by subtracting search counts from full-panel counts in the evaluator. Audit questions are part of the finite reference; this is an estimation-error study with finite truth, \emph{not} a comparison of two statistically independent test estimates. The same item can appear in different roles in different independent assignment draws, without feeding results back into the procedure. We therefore report conditional Monte Carlo intervals for mean errors and contrasts; they are not intervals over new benchmark panels, new model training runs, or even new items outside this panel. The reference contains no sampling uncertainty conditional on the draw and panel. We distinguish these intervals from the per-trial reporting intervals whose coverage is being assessed.
+
+\paragraph{Known truth.} In simulation each row is a vector of Bernoulli outcomes, with fixed probabilities \(p_j=.30\) in the flat bank or evenly spaced from .27 to .33 in the spread bank. Candidate order in the spread bank is shuffled once. Each item uses a common uniform variate for all candidates with probability \(\rho\), otherwise independent uniforms; candidate \(j\) is correct when its variate is below \(p_j\). This preserves marginals and yields pairwise correlation \(\rho\) in the flat bank. We cross \(\rho\in\{0,.5,.9,1\}\) with both banks and the same search grid, using \SimRepeats{} independent trial worlds per cell and separate search and audit rows. The flat \(\rho=1\) bank is a negative control for selection optimism, not for sampling error. The flat \(\rho=0\) bank has the exact analytic mean gap above. There is no covariate shift; this experiment checks the end-to-end procedure against known truth under specified laws, not transfer to other datasets.
+
+\paragraph{Outcomes and uncertainty.} Bias is the mean report minus target; we also report mean absolute error (MAE), root mean squared error (RMSE), and paired differences in absolute error. For decisions we report false positive and false negative counts, plus the fraction of positive calls without a verified gain. Coverage is the fraction of intervals containing the trial's target, with mean width measured on all trials. Mean-error intervals are pointwise normal 95\% Monte Carlo intervals over trial-level values; paired intervals use trial-level differences. For proportions we use Wilson intervals over the assignment draws or synthetic worlds (conditional on issuance for the fraction among positive calls). These intervals summarize Monte Carlo resolution, not a family of independent tests over the grid. We use \(B=128\) row-bootstrap draws per trial, shared across nested banks within that trial.
+
+\section{Results}
+\subsection{Search optimism is not the gain from tuning}
+Figure~\ref{fig:real} separates the reused winner's score from its remaining-panel accuracy. At the primary cell, the average excess is \PrimaryGap{} pp (95\% Monte Carlo interval \PrimaryInterval{}). The 5th and 95th percentiles of the individual assignment gaps are \PrimarySpread{} pp; the mean does not describe every search outcome. Holding \(K=64\) fixed, the mean gap is \GapSmall{} pp at \(n=32\) and \GapLarge{} pp at \(n=512\); at \(n=128,K=8\) it is \GapEight{} pp. Without choice (\(K=1\)), the corresponding \(n=128\) gap is \KOneGap{} pp (mean and pointwise interval). The full-panel default scores \AnchorAcc\%, and the bank spans \PolicyLow\% to \PolicyHigh\%, with \PolicyDistinct{} distinct answer vectors. The difference between mean improvement on search (\ReuseGain{} pp) and remaining items (\TrueGain{} pp) is the optimistic part of the claimed gain, not the amount by which tuning improved the model. At \(n=128\), extending the bank from 32 to 64 changes reuse uplift by \BankStepReuse{} pp, but changes withheld uplift by \BankStepTruth{} pp (paired pointwise Monte Carlo intervals). \ReplicationText
+
+\begin{table*}[t]
+\centering
+\caption{Reports at \(n=128,K=64\) on MMLU-Pro (\RealRepeats{} paired assignments). The first three rows target the identical full-search winner; split searches 64 questions and audits its own winner on 64. Fresh audit uses 128 additional questions. Report and target are percentages; bias, MAE and RMSE are in percentage points. Brackets: pointwise 95\% Monte Carlo interval for mean bias.}
+\label{tab:reports}
+\begin{tabular}{lrrrrr}
+\toprule
+Report & Report mean & Target mean & Bias [95\% MC interval] & MAE & RMSE\\
+\midrule
+\input{generated/reports.tex}
+\end{tabular}
+\end{table*}
+
+\begin{table*}[t]
+\centering
+\caption{Making a gain claim against the default on the primary real cell. All rows use the \emph{same} full-search winner on each of \RealRepeats{} randomized assignments. False positives and negatives use the full unsearched remainder as reference. Risk is false positives divided by positive calls; brackets are Wilson 95\% Monte Carlo intervals conditional on the call. A false negative is a withheld gain meeting the threshold that the report does not call.}
+\label{tab:decisions}
+\begin{tabular}{llrrrr}
+\toprule
+Source & Gain rule & Positive calls & False positives & False negatives & Risk (\%)\\
+\midrule
+\input{generated/decisions.tex}
+\end{tabular}
+\end{table*}
+
+\subsection{Consequences for gain claims}
+The threshold decision is asymmetric (Table~\ref{tab:decisions}). Reuse calls a positive gain in \StrictCalls{} assignments, but \StrictNoGain{} such calls do not survive the reference; \StrictReverse{} are strict reversals, rather than merely ties. At the 2-point threshold, \FalseTwo{} of \CallTwo{} reuse calls fail verification, versus \FreshTwoFalse{} of \FreshTwoCalls{} audit calls; the corresponding missed gains are \ReuseTwoMiss{} and \FreshTwoMiss{}. A fresh score gives genuine independent-of-search information in the i.i.d. setting (a uniform subsample of the complement in the finite design), but a fresh \emph{point estimate} is still noisy. Table~\ref{tab:decisions} retains missed gains as well as unsupported ones; a reduction in one error is not evidence that thresholding the audit is costless. In applications with high false-claim costs, a margin and an uncertainty rule for the paired gain should be specified before scoring. Appendix~\ref{app:math} reports the resulting loss in recall for a conservative lower-bound rule.
+
+\subsection{Point accuracy, target preservation, and coverage}
+Table~\ref{tab:reports} reports absolute error as well as bias. Against reuse on the same target, the fresh audit changes MAE by \AuditDelta{} pp, and the bootstrap correction changes MAE by \BootDelta{} pp (paired mean deltas with pointwise Monte Carlo intervals; smaller is better). The direct fresh-audit minus bootstrap contrast is \AuditVsBoot{} pp. The bootstrap is useful to compare at zero new-label cost, but an estimate of bias is not itself a reliable repair in every regime. The equal-budget split changes winner identity on \SplitChange\% of assignments; its winner's target accuracy changes by \SplitDelta{} pp relative to the full-search target. This contrast includes the slight change in remainder sets in the finite-panel experiment; it is not the effect on a single fixed policy. Evaluating both winners on the same unsearched full-search remainder as a sensitivity gives a split-minus-full difference of \SplitCommon{} pp. For the question ``what score should the already selected pipeline report?'', one should read the top three rows, not substitute the split row for the full winner.
+
+\begin{table*}[t]
+\centering
+\caption{Coverage and mean width for 95\% accuracy intervals at \(n=128,K=64\). Real: \RealRepeats{} assignments on the fixed panel. Synthetic: \SimRepeats{} independent worlds with flat true accuracy and \(\rho=.5\). Brackets are 95\% Wilson Monte Carlo intervals for observed coverage. Exact uses hypergeometric inversion for the finite panel and binomial inversion for i.i.d. trials; simultaneous exact applies Bonferroni across the bank. Split coverage refers to the split winner.}
+\label{tab:coverage}
+\begin{tabular}{lrrrr}
+\toprule
+ & \multicolumn{2}{c}{MMLU-Pro} & \multicolumn{2}{c}{Known truth}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Interval & Coverage (\%) & Width (pp) & Coverage (\%) & Width (pp)\\
+\midrule
+\input{generated/coverage.tex}
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{generated/simulation.pdf}
+\caption{Known-truth selection optimism for \(K=64\). (a) All policies have equal accuracy; crosses show the exact mean gap for independent candidates. (b) Policy accuracies vary across the bank. Increasing dependence at fixed marginal accuracies reduces the selection gap. Markers show means over \SimRepeats{} worlds per cell with pointwise 95\% Monte Carlo bars. Curves connect only the three measured search sizes; \(\rho=1\) under flat accuracy has no selection optimism in expectation, not necessarily zero gap on a finite draw.}
+\label{fig:sim}
+\end{figure*}
+
+Exact simultaneous intervals provide a same-data option (Table~\ref{tab:coverage}), but pay in width for protection across the whole bank. The audit avoids the multiplicity penalty because it measures a frozen winner. The budget split audits fewer questions and its intervals can be wider even while its nominal coverage remains valid. Naive intervals are particularly misleading in the known-truth example: when all policies are equally accurate and \(\rho=.5\), coverage is \SimFlatNullCoverage\% for reuse Wilson versus \SimFlatAuditCoverage\% for the exact fresh interval. Real-panel coverage need not fail by the same magnitude; the sampling law, true separations, and error dependence all differ. An interval can be conservative without being an estimator with low absolute error. The full factorial results, including Hoeffding intervals and the fixed-candidate control, are in the accompanying keyed tables.
+
+\subsection{Dependence is a separate driver}
+Figure~\ref{fig:sim} holds the bank size and marginal accuracy profile fixed while changing cross-candidate dependence. In the flat \(n=128,K=64\) cell, mean optimism falls from \SimFlatInd{} pp at independence (exact \SimExact{} pp) to \SimFlatHalf{} pp at \(\rho=.5\) and \SimFlatHigh{} pp at \(\rho=.9\). The near-identical cases show how a large nominal bank need not entail a large penalty. The spread case allows tuning to uncover genuine performance differences as well as noise. Lower bias does not guarantee lower point error: for the flat \(\rho=.5\) primary setting, the bootstrap retains \SimBootBias{} pp bias, yet its MAE (\SimBootMAE{} pp) is close to that of fresh audit (\SimAuditMAE{} pp). Small search sets and less shared candidate error create more scope for selection-induced inflation here. The exact reference is a calibration check of the known-truth pipeline, not an estimate of the amount of optimism in the LLM experiment.
+
+\FloatBarrier
+\section{Discussion and Limitations}
+\paragraph{What should be reported?} Publish the tuning score as a search statistic, not as validation. Freeze the selected program and score it once on reserved questions sampled for the intended target; for a comparison, score the fixed baseline on those same items. Report the candidate construction and tuning budget, test item count and sampling rule, and uncertainty. At a fixed label budget, keep a split if validating a system selected with fewer questions is acceptable. Otherwise, make the cost of auditing the original winner explicit. If new labels cannot be collected and the bank can honestly be treated as fixed, report a simultaneous interval rather than treating the maximum as pre-specified. Once audit scores cause a change, the audit has become part of selection and another assessment or a protocol for repeated feedback is needed. Do not rank systems merely by independently optimized search scores whose optimism may differ.
+
+\paragraph{Scope.} The real numbers describe a public benchmark, one small quantized instruction model, deterministic constrained output, and a hand-specified bank with a fixed order. ``Unsearched'' means unobserved by a trial's tuner, not necessarily unseen in pretraining, uncontaminated at publication, or representative of deployment. Near-duplicates or shared source templates beyond exact text were not resolved; uniform item assignment justifies the finite-panel inference without treating those families as i.i.d. observations, but does not establish transfer across them. The exact finite intervals rely on uniform sampling, not on outcomes of unrelated public leaderboards. A user who shifts to new domains, or uses correlated clusters as draws, should design and validate a matching audit. Appendix~\ref{app:math} shows a stress case where fresh but mismatched audit items fail to correct the bias to the deployment law. The size of the optimism is not universal: different runtimes, scoring, candidate gaps, search budget, longer multi-call programs or adaptively generated candidates can change it. The validation of the reporting estimand does not depend on a fixed bank if a fresh audit is correctly sealed, but the simultaneous no-new-data fallback does. There is no empirical test here of multi-round audit leakage or adaptive prompt generation.
+
+\paragraph{Reproducibility.} The accompanying project contains data acquisition and inference source, cached model outputs, the analysis protocol and deviations, seeds, trial records, generated displays, and verification commands. The reported panel took \RealTokens{} model input tokens, \CpuHours{} CPU-hours and \WallMin{} elapsed worker-minutes summed over its committed shards, with a child-process peak RSS of \PeakMem{} GiB. These timings include per-shard setup.\ReplicationCostText{} Per-shard records, hardware, incomplete planned rows if any, and replay instructions are in the release. Inference used CPUs, no accelerator or external LLM API. A generative coding agent helped design, implement, execute, and write up the study; the numerical claims are tied to reproducible computations and not agent-generated evidence.
+
+\label{audit:last}
+\clearpage
+\section*{Impact Statement}
+\label{audit:back}
+Reliable separation of optimization and evaluation can prevent overconfident benchmark comparisons and reduce deployment decisions based on noise. A reserved audit has costs: collecting or storing new questions, and possible incentives to repeatedly expose a holdout. Neither a statistically valid audit nor a narrower interval ensures that the benchmark captures safety, domain competence, or the needs of affected users. We use public artifacts and measure benchmark accuracy; we do not recommend this model for high-stakes decisions.
+
+\bibliography{references}
+\bibliographystyle{icml2026}
+\clearpage
+\appendix
+\onecolumn
+\section{Derivations and verification targets}
+\label{app:math}
+\paragraph{Paired-noise bound.} The average bias \(\E e_J=\E(e_J-e_0)\leq\E[\max_j (e_j-e_0)]\). For any \(j\), write \(D=Y_{ij}-Y_{i0}\), so that \(\lvert D-\E D\rvert\leq 2\) and \(\operatorname{Var}(D)\leq v\). Expanding the exponential and using \(k!\geq 2\,3^{k-2}\) for \(k\geq2\) gives, for \(0<t<3n/2\),
+\[
+ \log\E e^{t(e_j-e_0)}\leq \frac{v t^2}{2n(1-2t/(3n))}.
+\]
+For an i.i.d. average use the product of expectations at argument \(t/n\). In a finite panel the moment generating function of the sum is the mean of products of \(n\) distinct positive terms \(\exp(t(D_i-\overline D)/n)\); Maclaurin's inequality bounds this mean by the \(n\)th power of their arithmetic mean, giving the same result. Apply a sum bound to the exponential of the maximum, then Jensen's inequality. For \(K>1\), \(v>0\), choosing \(t=\sqrt{2\log K/(v/n)}/(1+(2/(3n))\sqrt{2\log K/(v/n)})\) yields Eq.~\eqref{eq:bound}; for \(K=1\) or \(v=0\) the mean bias is zero directly. The variance is that of candidate--default correctness differences, i.e., disagreement probability minus squared mean gap. Expectations do not require that optimism be monotone with candidate count for varying true accuracies or for one finite sample. The independent flat reference follows by summing survival probabilities for the maximum number correct, then scaling and subtracting \(p\).
+
+\paragraph{Exact audit and same-data coverage.} Given the search information, the finite target is \(T/(N-n)\), where \(T\) of the remaining \(N-n\) questions are answered correctly by the frozen winner. The audit success count is hypergeometric, with mean \(|A|T/(N-n)\). For observed count \(x\), retain the success totals whose lower and upper tail probabilities through \(x\) are each at least \(\alpha/2\), and divide the resulting endpoints by \(N-n\). Excluding the true total on either side has probability at most \(\alpha/2\), even at a boundary or with a discrete law. The binomial version follows in the same way. For a search-only interval, the count for each fixed policy has a hypergeometric law under the uniform draw from the full panel, with population size \(N\); apply the same inversion and union bound, then map the observed interval to Eq.~\eqref{eq:target}. The simulation search-only interval uses binomial inversion against the true fixed candidate probabilities. These statements do not require that observed exact coverage equal 95\%, and do not apply to a held-out score reused for retuning. The optional Hoeffding version uses half-width \(\sqrt{\log(2K/\alpha)/(2n)}\) before the finite-complement transformation for reused data, and \(\sqrt{\log(2/\alpha)/(2|A|)}\) for the fresh audit or split, with endpoints clipped to the feasible accuracy scale.
+
+\paragraph{Exploratory decision stress: require a lower bound.} On a paired audit, let \(p_+\) be the fraction of the target items only the winner answers correctly, and \(p_-\) the fraction only the default answers correctly. The gain is \(p_+-p_-\). Use one-sided marginal exact limits \(L_+\) and \(U_-\), each at tail level .025, and report a gain of at least \(d\) only if \(L_+-U_-\geq d\). By the union bound, the chance of claiming a gain of size \(d\) when the true gain is below \(d\) is at most .05 conditional on search; this is not the fraction of claims that are wrong. This diagnostic, added after the primary decision analysis, issues \GuardIssuedPrimary{} claims at the 2 pp margin on the primary real cell (\GuardFalsePrimary{} unsupported; \GuardMissedPrimary{} verified gains missed on the reference). With \(K=64,n=512\) there are \GuardIssuedLarge{} calls (\GuardFalseLarge{} unsupported; \GuardMissedLarge{} missed), out of \RealRepeats{} assignments in each cell. Rather than declaring the audit a cure for all decision error, this calculation makes abstention and the audit size part of the reporting design.
+
+\paragraph{Exploratory stress: fresh but mismatched questions.} We repeated the spread, \(\rho=.5\) search at \(n=128,K=64\) on \ShiftTrials{} new synthetic worlds. After selecting the winner, the deployment law shifts all candidate accuracies by a common \(-8\), \(0\), or \(+8\) pp, preserving their ranking. We compare an audit from the source law to an equally sized audit from the target law, using paired fresh uniforms. Under a \(+8\) pp deployment shift, reporting the reused score has mean error \ShiftReusePos{} pp: it can be pessimistic relative to deployment even though it is optimistic for the source. The mismatched fresh audit has mean error \ShiftSourcePos{} pp and coverage \ShiftCovSource\%; the matched audit has mean error \ShiftTargetPos{} pp and coverage \ShiftCovTarget\%. Under a \(-8\) pp shift, the source audit instead errs by \ShiftSourceNeg{} pp (matched: \ShiftTargetNeg{} pp). Error brackets are pointwise 95\% Monte Carlo intervals. This is a controlled sampling-law stress, not a forecast of shift on MMLU-Pro. A reliable audit needs both isolation and a sampling frame appropriate to deployment.
+
+\section{Run and reporting contract}
+\label{app:implementation}
+\paragraph{Inference.} The test dataset revision is \texttt{b189ec765aa7ed75c8acfea42df31fdae71f97be}. Prompts encode the system string \texttt{You are a helpful assistant.}, the user instruction \texttt{Choose the correct option. Answer with a single letter.}, the question and lettered choices, then the open assistant message followed by a newline. The chat special tokens are parsed by the Qwen tokenizer. The engine selects logits of single tokens \texttt{A} through \texttt{J}, with absent options excluded. Preprocessing writes separate prompt and gold key files; inference reads only the former. The scoring function standardizes the length feature within each question, with no learned normalization across items. Every committed inference shard contains each expected item exactly once and its finite logits. The published predictions are obtained by maximizing the adjusted logits; ties within an item use the earliest listed option. Ties between policies use the earliest bank policy. The engine uses separate sequence IDs and attention masks for packed prompts; changing packing can still change the numerical output. A targeted validation-shard replay was byte-identical for the pinned packing, but our cross-packing logit tolerance check failed. We do not mix numerical modes. The measured trace and the six-item diagnostic are in the release, and do not establish sensitivity of the full study to solo inference.
+
+\paragraph{Resources and access.} The budget comparison matches distinct labeled questions, not policy scores: reuse and bootstrap require up to \(nK\) candidate correctness evaluations, bootstrap using those same evaluations; a fresh audit adds \(n\) for winner accuracy or \(2n\) for winner plus default; a budget split uses \(nK/2\) for search and \(n/2\) for scoring its winner (up to \(n\) with the default). If winner and default coincide their computation can be shared. The extensive cache used in this study is an evaluation device that allows exact finite-panel targets and paired interventions. It is not an assumption that deployment has access to all future labels or to a precomputed matrix. Each real draw respects the search--audit boundary within that draw; there is no iterative feedback from one draw's audit to another. Inputs and exact deduplication are determined before inference; actual lineage not encoded in the benchmark remains unknown. See the companion records for achieved coverage, measured timings and recovery instructions.
+
+\section{Transparency checklist}
+ICML 2026 main-track instructions require the impact statement, not a NeurIPS-style paper checklist. We provide these answers to facilitate review.
+\begin{itemize}
+\item \textbf{Claims and scope: Yes.} Sections~\ref{sec:method}--\ref{sec:exper} specify the targets and assignment law, and the Discussion limits transfer. The evaluation is not a test of MIPRO or an adaptive optimizer.
+\item \textbf{Theory and assumptions: Yes.} Proposition~\ref{prop:audit} and Appendix~\ref{app:math} give the sampling assumptions and derivations.
+\item \textbf{Reproduction and costs: Yes.} The source bundle includes pinned assets and versions, inference and scoring code, seeds, acquired outputs and logs, and scripts generating the paper's displays. The run records distinguish what was actually replayed from what requires a full CPU inference run.
+\item \textbf{Uncertainty and failures: Yes.} The real assignment and synthetic trial denominators, Monte Carlo uncertainty, reporting-interval coverage, and incomplete planned work are separated.
+\item \textbf{Asset attribution and ethics: Yes.} MMLU-Pro (data card MIT), Qwen GGUF (Apache 2.0), and llama.cpp (MIT) are credited with versions and sources in the bundle. No intervention on human subjects, private records, or paid annotations was involved. The impact statement discusses potential misuse of benchmark validation.
+\end{itemize}
+\end{document}

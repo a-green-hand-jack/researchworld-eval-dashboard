@@ -1,0 +1,242 @@
+\documentclass{article}
+\usepackage[main]{neurips_2026}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb,amsthm,booktabs,graphicx,microtype,xcolor,xurl}
+\usepackage[hidelinks]{hyperref}
+\newtheorem{proposition}{Proposition}
+\newcommand{\tr}{\operatorname{tr}}
+\newcommand{\method}{\textsc{Trace}}
+\newcommand{\pp}{\,\text{pp}}
+\makeatletter
+\let\tableinput\@@input
+\makeatother
+\input{generated/numbers}
+
+\title{Which Benchmarks Should We Run?\newline Auditing Whole-Benchmark Selection for New Models}
+\author{Anonymous Author(s)}
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Which whole benchmarks should an evaluator run to predict the remaining scores of a new model? This is not the same as shortening each benchmark, nor as estimating a leaderboard average. We fit a regularized covariance model to incomplete historical scorecards and greedily select probes that minimize conditional squared error. We separate two effects: running a benchmark removes its own prediction error, and its score can improve predictions on \emph{other} benchmarks. A rotating fixed-target audit isolates the second effect by scoring all selectors on the same tasks. We backtest on three versioned public leaderboards: MTEB embeddings, HELM Lite and Open LLM Leaderboard v2. 
+In common-target comparisons at representative budgets, selecting probes reduces RMSE relative to uniform panels in all four primary holdouts. The gains are smaller than those seen when the selector can remove hard-to-predict targets in the two Open LLM holdouts. A five-point deployment RMSE is reached at \OllGroupMinK{} of \OllTasks{} benchmarks in Open LLM, \HelmGroupMinK{} of \HelmTasks{} in HELM, and \MtebGroupMinK{} of \MtebTasks{} in the naturally incomplete MTEB replay, where its upper confidence bound remains above five. None of the fixed-target audits reaches that tolerance at any tested budget. Similar amounts of random and score-dependent historical missingness have different effects. The results support targeted acquisition over uniform panels, but not a universal small budget or a universally best conditional predictor.
+\end{abstract}
+
+\section{Introduction}\label{sec:intro}
+A full model scorecard is useful for diagnostics as well as ranking, but acquiring one requires running many evaluations. A historical leaderboard offers a possible shortcut: run a small panel on a new model and use the cross-task structure in old scorecards to infer the rest. A shortcut should be judged on forecasts of individual missing scores for genuine held-out models, not on ranking preservation or reconstruction of scores the selector has already seen. It should also survive at least some departure from random row splits: related models often share strengths, submitting organizations, or underlying architectures.
+
+We ask three questions. \textbf{(i)} How much does the choice of \emph{whole benchmarks} matter under a count budget, holding the prediction rule fixed? We hypothesize that targeting conditional covariance buys more cross-task information than uniform or variance-only selection. \textbf{(ii)} How sensitive is that gain to how model rows are held out and how much historical overlap is available? We compare random rows with group and date splits, and natural incompleteness with controlled thinning of the history. \textbf{(iii)} What budget meets an example error tolerance, and does it suffice for models in the upper error tail? We report both population RMSE and a tail statistic for each panel size.
+
+Our contributions are a regularized conditional-risk policy for scorecards with missing history; a derivation distinguishing direct removal from transfer; and a held-out-model protocol that uses both deployment-style scoring and matched-target comparisons. The selector and conditional Gaussian are deliberately simple; the contribution is the decision objective and its empirical audit, not a new Gaussian inference algorithm. 
+The key empirical distinction is that experimenters who can choose \emph{which} targets to measure can obtain a more accurate residual scorecard than experimenters asked to forecast designated targets. The larger apparent advantage in Open LLM deployment does not translate directly to the fixed-target setting. Even then, a train-only selection policy retains a measurable advantage over random acquisition, and the predictor that works best depends on the source and holdout.
+
+\section{Related work}\label{sec:related}
+\paragraph{Benchmark compression.} \citet{polo2024tiny} and \citet{kipnis2024meta} choose or reweight individual test items to reduce the cost of benchmark estimation. Those strategies require item-level outcomes or access to the examples and may run a sample from benchmarks whose scores are reported. Here each benchmark is indivisible; the only inputs are leaderboard aggregates, and no item from a forecast target is evaluated on the new model. The two approaches could be combined, but that would change the cost and noise model of each probe.
+\paragraph{Performance prediction and agreement.} \citet{ruan2024observational} use latent capability measures inferred from benchmark results to study scaling and predict downstream performance. \citet{polo2024sloth} use family-specific compute-to-skill mappings to forecast multibenchmark performance. We do not use model size, training tokens, or family as a predictor; our question concerns the value of \emph{choosing} observed scores. BenchBench \citep{perlitz2024benchbench} studies how benchmark agreement depends on model sampling and analysis choices. Pairwise correlation is useful descriptively, but does not directly answer which second or third probe reduces residual score error after the first probe. MTEB and HELM \citep{muennighoff2023mteb,liang2023helm} provide broad scorecards for distinct classes of models and tasks; we use their published score records rather than running models.
+
+\section{Method}\label{sec:method}
+Let $X\in\mathbb R^{M\times N}$ be the observed historical matrix, with cell-level missingness. A new row $Y$ can reveal $k$ entries from a feasible set $P$, with unit cost per benchmark. A prespecified set $T$ describes what one would like to forecast. The deployment default is $P=T=[N]$, where revealing $S\subset P$ leaves $T\setminus S$ to predict. In the audit $P\cap T=\varnothing$. Policy design may use only the historical rows; no unqueried entries or scores of the new row are inputs. We use raw score units and give each remaining task equal weight within each evaluated model.
+
+\paragraph{Fitting incomplete histories.} Model a row as approximately $\mathcal N(\mu,\Sigma)$. We center and scale each task by its observed training mean and standard deviation (with a $10^{-4}$ floor); these transformations are fixed within a fold. To fit standardized moments, initialize missing values to the training mean and shrink the resulting covariance toward identity. Iterate a Gaussian expectation step conditional on each historical row's observed entries, followed by updates to the mean and covariance. For row $i$, let $m_i$ be the conditional mean of the complete row and $V_i$ its conditional covariance (zero along observed coordinates). The updates are
+\begin{equation}
+ \mu^+ = M^{-1}\sum_i m_i,\qquad
+ \Sigma^+=(1-\lambda)\left[M^{-1}\sum_i (m_i m_i^\top+V_i)-\mu^+(\mu^+)^\top\right]+\lambda I .\label{eq:em}
+\end{equation}
+We fix $\lambda=0.08$, stop at maximum standardized parameter change $<10^{-5}$ or after $80$ iterations, and transform the estimates back to raw units. The procedure maximizes a regularized objective in the M-step (Appendix~\ref{app:algebra}); the diagonal term makes conditional solves well defined without pairwise deletion. Fitting does not model why results were reported. A likelihood interpretation assumes ignorable missingness; outcome-dependent nonreporting can bias even the marginal means. Clip predictions to the valid range used for each corpus when reporting score error (not in the theoretical risk check).
+
+\paragraph{Risk and acquisition.} Write $C^S=\Sigma-\Sigma_{:S}\Sigma_{SS}^{-1}\Sigma_{S:}$ with zero rows and columns at the revealed indices. The prediction is $\mu+\Sigma_{:S}\Sigma_{SS}^{-1}(Y_S-\mu_S)$. Under the Gaussian model, $C^S$ is the residual covariance independently of the observed values; without Gaussianity its diagonal still describes the \emph{unconditional} risk of the best affine predictor for a fixed panel with the stated moments. Define total squared risk on unrun targets as $R_T(S)=\sum_{t\in T}C^S_{tt}$. Here a run target contributes zero; dividing by $|T\setminus S|$ gives mean risk when nonempty. This denominator is constant across panels at fixed $k$ in either of our two designs.
+
+\begin{proposition}\label{prop:risk}
+For positive definite $\Sigma$ and noiseless probe scores, adding $j\notin S$ reduces the fitted total risk by
+\begin{equation}
+ G_T(j\mid S)=\frac{\sum_{t\in T}(C^S_{tj})^2}{C^S_{jj}}
+ = \underbrace{\mathbf 1\{j\in T\}C^S_{jj}}_{\text{direct removal}}
+ +\underbrace{\sum_{t\in T\setminus\{j\}} (C^S_{tj})^2/C^S_{jj}}_{\text{transfer}}.\label{eq:gain}
+\end{equation}
+Under the Gaussian model, no response-adaptive policy with exactly $k$ probes improves on a globally optimal static panel for either design in expected squared error. The risk reduction need not be submodular.
+\end{proposition}
+
+Greedy \method{} chooses the task with largest $G_T$ and updates all residual covariances before selecting again. It yields a nested order, not a guarantee of a globally optimal cardinality-$k$ set. The covariance update costs $O(kN^2)$ after fitting; a dense upper bound per EM iteration is $O(MN^3)$, with one solve per distinct observation pattern and no iterations needed for complete history. Prediction with a fixed panel requires a single factorization of its $k\times k$ covariance and $O(kN)$ per row after precomputing coefficients. Any subset of successfully retrieved probes can be used when the intended panel is only partially observed. The architecture assumes comparable metrics across history and test, overlap sufficient to estimate cross-task relationships, and a feasible probe pool. Unequal costs, noisy few-item scores and model-specific feasibility require a modified design.
+
+\section{Experiments}\label{sec:experiments}
+\subsection{Scorecards and held-out models}\label{sec:data}
+\begin{table}[t]
+\centering
+\caption{Matrices after processing. Groups are publisher (MTEB), provider (HELM) or architecture label (Open LLM). Completeness refers to the curated task set, not the full source archive.}\label{tab:data}
+\begin{tabular}{lrrrrr}\toprule
+Leaderboard & Models & Tasks & Observed & Complete rows & Groups \\ \midrule
+\tableinput{generated/data_rows.tex}
+\bottomrule\end{tabular}
+\end{table}
+We use three independent leaderboards (Table~\ref{tab:data}); evaluation protocols and metrics are never mixed across sources. MTEB is the wide, naturally incomplete case and scores \emph{embedding} models, not text generation. From the pinned archive we keep a single model revision per directory and use English test-set main scores at a common dataset revision and subset per task. We freeze the task catalogue on separate publisher groups excluded from all subsequent fitting and testing. The HELM Lite v1.13.0 Accuracy table gives heterogeneous generative evaluation scenarios; we exclude the aggregate win-rate column and keep complete rows. Open LLM Leaderboard v2 (Open LLM) supplies raw fractional scores for its six generative benchmarks. We drop flagged rows and duplicate model names or nonempty revision hashes using chronological metadata. Full versions and extraction rules are in Appendix~\ref{app:reproduce}.
+
+Our main cross-validation splits hold out whole publishers (MTEB), providers (HELM) or leaderboard architecture labels (Open LLM) in five folds; no row from a held-out group is used to estimate means, variances, or panels. Group labels are coarse proxies for model dependence, not verified genealogies. A random-row five-fold split measures the effect of the grouping choice in the same archive. For Open LLM we also fit to submissions before January 2025 and evaluate the later submissions (\OllFutureTrain{} train, \OllFutureTest{} test); the date is a leaderboard timestamp, not training date. None of the group or date variables enter the forecasts. All model and panel choices for each fold use its training rows only, apart from the separate catalogue design sample and the known task identities; all hyperparameters are fixed rather than tuned on the held-out rows. This is a retrospective study, not a preregistered or prospective trial.
+
+\subsection{Estimands, comparisons, and uncertainty}\label{sec:metrics}
+\paragraph{Deployment curves.} Each method attempts a panel of size $k$ without knowing if the new row contains a listed score. In the incomplete MTEB archive, an unavailable probe consumes its attempt in replay, yields no value, and is not replaced. We score only archived, unattempted targets. A row with no such target at that budget is omitted and denominators are logged. This simulates what can be replayed on the archive, not literal evaluation failures: a real evaluator might be able to run cells unreported in the archive. For a matched-success sensitivity check we also evaluate the same trained policies on MTEB rows complete on all curated tasks. This smaller, selected cohort is not evidence about unrecorded outcomes.
+
+\paragraph{Fixed-target audit.} Deployment comparisons need not measure transfer: removing inherently unpredictable tasks can lower the reported RMSE even if none of their scores helps predict another task. To match what is scored, we partition the task set once per outer fold by a seeded shuffle (three blocks each for MTEB and Open LLM, five for HELM). Each block takes a turn as $T$; probes must come from its complement. We use the same partition and archived target labels for every method and each feasible budget. Pooling across turns gives every observed target exactly one place in the score. An audit is a separate counterfactual decision problem with a distinct feasible set; it does not duplicate, or replace, the full-pool deployment calculation. In particular, on a sparse test row this compares forecast value per \emph{attempt}, not per successful query.
+
+\paragraph{Selectors and predictor ablations.} \textbf{Random}: uniform nested panels (24 permutations per fold and target block); \textbf{Variance}: greedily observe the largest current residual variance (self variance, recomputed after each probe); \textbf{Transfer}: greedily maximize the second term of Eq.~\eqref{eq:gain} even in deployment where direct removal matters. All use the same full conditional predictor. \textbf{NoInfo} discards the probe values while sharing \method's targets (intercept-only on the same dates/rows/tasks); \textbf{Rank1} uses the same panel with a one-factor approximation of the standardized covariance plus diagonal noise; \textbf{MeanFill} uses mean-imputed covariance without EM; and \textbf{KNN} predicts from nearby historical rows sharing observed probes. These last three hold the \method{} panel fixed and test prediction, not acquisition. \textbf{Exact} enumerates all $k$-sets to minimize the fitted risk on the two small dense suites. See Appendix~\ref{app:reproduce} for specifications.
+
+\paragraph{Metrics.} RMSE is the square root of the average of per-model mean squared errors on archived targets; all errors are in raw score points (a difference of $0.01$ is one point). We also record the mean and the 90th percentile of per-model MAE. For random panels in incomplete deployment replay, we first pool cell error and cell counts within a row across the 24 panel draws, then average per model. The audit always has identical target counts. Pointwise 95\% percentile intervals use 2,000 cluster bootstrap replicates of the held-out prediction records, clustering by publisher/provider/architecture, or publisher in the date split. Contrasts resample the same clusters on paired models. These intervals do not refit the models or account for future-population shift, uncertainty in benchmark items or suite choice, or repeated testing across budgets. Table~\ref{tab:budgets} uses five score points as an illustrative RMSE and tail-MAE tolerance, not a universal equivalence margin.
+
+\subsection{Results}\label{sec:results}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{generated/budget_curves.pdf}
+\caption{Deployment RMSE over attempted benchmark counts (lower is better). Shading: pointwise 95\% cluster bootstrap intervals for \method. Horizontal line: illustrative five-point tolerance. NoInfo is recomputed on the same unattempted targets as \method, without using probe scores. See Table~\ref{tab:audit} for common-target comparisons.}\label{fig:curves}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Deployment RMSE at representative small panels. Methods can have different unattempted target sets, except NoInfo, Rank1 and KNN, which use \method's targets. $k=0$ denotes the unconditional training fit, scored on all archived outcomes.}\label{tab:deploy}
+\small
+\setlength{\tabcolsep}{5.4pt}
+\begin{tabular}{lrrrrrrrr}\toprule
+Holdout & $k$ & $k=0$ & NoInfo & Random & Variance & \method & Rank1 & KNN\\ \midrule
+\tableinput{generated/deployment_rows.tex}
+\bottomrule\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Fixed-target audit RMSE. Each target is evaluated on identical rows with identical archived outcomes for every selector. Last column: paired difference \method{} minus Random with pointwise 95\% cluster interval (negative favors \method).}\label{tab:audit}
+\small
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{lrrrrrrl}\toprule
+Holdout & $k$ & NoInfo & Random & Variance & \method & Rank1 & $\Delta$ [95\% CI]\\ \midrule
+\tableinput{generated/audit_rows.tex}
+\bottomrule\end{tabular}
+\end{table}
+
+\paragraph{Probe choice transfers, but scoring design changes the gain.} At the representative budgets in Table~\ref{tab:audit}, \method{} improves on uniform panels in every matched-target holdout; the pointwise intervals for these contrasts exclude zero. Those gains cannot be due to removing the probed tasks from the scored targets. Relative to residual Variance, the improvement is less uniform: on MTEB deployment at $k=8$ the difference is \MtebVarianceDelta{} points, and the two policies choose the same two HELM probes in every provider fold. In Open LLM the gap versus Random is much larger in deployment (architecture holdout \OllGroupDeployDiff{} points) than in the audit (\OllGroupAuditDiff{} points). This discrepancy is consistent with the ability to run high-variance targets directly; the two gaps are \emph{not} an additive decomposition, because the feasible panels also change. NoInfo on the same deployment targets remains worse than the full predictor (Table~\ref{tab:deploy}), so changing the scored set alone does not explain the improvement.
+
+\paragraph{A single ability is not always enough; linear transfer is not always best.} In MTEB deployment at $k=8$, the one-factor fit gives higher error than the full covariance on the same panels; fitting EM rather than mean filling reduces RMSE by a paired \MtebMeanFillDelta{} points (\method{} minus MeanFill). This advantage is not expected on dense history where the two regularized estimators coincide. In the Open LLM date split, KNN with the same panel yields lower RMSE; the paired Gaussian-minus-KNN difference at $k=2$ is \FutureKnnDeployDelta{} in deployment and \FutureKnnAuditDelta{} in the fixed-target audit. Thus a good covariance panel need not imply that Gaussian regression is the best way to use it.
+
+\paragraph{How many probes?} An operational answer depends on which errors and targets are acceptable (Table~\ref{tab:budgets}). In both Open LLM holdouts, \OllPanel{} are the first three \method{} probes. Their deployment RMSE is \OllGroupKthree{} (architecture) or \OllFutureKthree{} (date). HELM needs eight of ten benchmarks at the same tolerance. In MTEB, $k=\MtebGroupMinK$ is the first tested budget meeting the point-estimate criterion; it retrieves \MtebGroupLastVisible{} archived probes on average, and the upper RMSE interval never falls under five. The complete-row cohort reaches \MtebCompleteFocus{} points at eight successful probes, with an upper bound of \MtebCompleteFocusUpper{} (Appendix~\ref{app:additional}); this reflects a different cohort, both for the probes it can supply and for the outcomes scored. In the fixed-target audit, no tested $k$ reaches five-point RMSE on any of the four primary holdouts; the best measured values are \MtebGroupAuditBest{}, \HelmGroupAuditBest{}, \OllGroupAuditBest{} and \OllFutureAuditBest{} points, respectively (Figure~\ref{fig:audit}). A budget sufficient for a policy-chosen residual scorecard is not a budget sufficient for predicting arbitrary tasks.
+
+\begin{table}[t]
+\centering
+\caption{What budget is enough for \method? ``First $k$'' means the smallest nonzero tested budget at which the given quantity is $\leq5$ points; a dash means no tested budget met the criterion. Upper CI refers to the pointwise upper bound on RMSE, not a simultaneous confidence or guarantee. Tail is the 90th percentile of modelwise MAE.}\label{tab:budgets}
+\small
+\begin{tabular}{lrrr rrr}\toprule
+ & \multicolumn{3}{c}{At largest tested budget} & \multicolumn{3}{c}{First $k$ at tolerance}\\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Holdout & $k$ & RMSE [95\% CI] & Tail & RMSE & Upper CI & Tail\\ \midrule
+\tableinput{generated/budget_rows.tex}
+\bottomrule\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Thinning only the MTEB training history (same grouped test rows). Histories thin already-observed entries at random (MCAR), or preferentially retain lower scores (MNAR). Five masks per fold, pooled within row. Entries are \method{} deployment RMSE, except the paired difference versus native at $k=8$.}\label{tab:stress}
+\small
+\begin{tabular}{lrrrrrrl}\toprule
+History & Density & $k=0$ & $k=4$ & $k=8$ & $k=16$ & $k=32$ & $\Delta_8$ [95\% CI]\\ \midrule
+\tableinput{generated/stress_rows.tex}
+\bottomrule\end{tabular}
+\end{table}
+
+\paragraph{Shift and reporting patterns.} For \method, random-row splits have lower deployment RMSE at the focus budget on all three suites (Appendix Table~\ref{tab:splits}); the architecture split drives the largest difference, \OllGroupNative{} vs.\ \OllIidFocus{} points at two probes. These are distinct retrospective estimands, not causal effects of family membership. In MTEB the same number of attempted probes gives only \MtebEarlyVisible{} successful archived queries on average at $k=8$. When training history is thinned but the test cohort stays fixed, mildly different realized densities do not explain the full pattern: random thinning at $k=8$ yields difference \McarStress{} points versus native, whereas preferential retention of low scores yields \MnarStress{}. At $k=32$ the latter condition fails the point-estimate tolerance (RMSE \MtebMnarLast{}). The interval for MCAR at $k=8$ includes zero, and at $k=4$ random thinning happens to improve the deployment point estimate. These results do not imply that error must increase monotonically with archival sparsity.
+
+\paragraph{Checking the risk model.} With a known synthetic Gaussian and \SimDraws{} independent rows, predicted and Monte Carlo fixed-target MSE agree within \SimRel\% relative (largest discrepancy \SimZ{} Monte Carlo standard errors; Appendix~\ref{app:algebra}). This checks the formula, not its fit to real leaderboards. On the real scorecards we compare plug-in conditional RMSE to matched unclipped RMSE and check the fitted objective against exhaustive sets (Appendix~\ref{app:additional}).
+At $k=2$ in the Open LLM date split the fitted forecast is \OllFutureForecast{} points, compared with unclipped test RMSE \OllFutureRaw{}; in MTEB at $k=8$ the fitted \MtebGroupForecast{} instead exceeds the measured \MtebGroupRaw{}. Greedy attains the fitted optimum across all Open LLM fold-budget pairs and misses one fitted optimum on HELM (Table~\ref{tab:exact}). These results separate search error from model misspecification: better combinatorial optimization of fitted Gaussian risk alone cannot explain the later Open LLM errors.
+
+\section{Discussion and limitations}\label{sec:limitations}
+Choose the policy to match what will be reported. If the evaluator can run difficult targets outright, a self-variance term is useful and a simple variance-only policy can be competitive. If a target must remain unmeasured, select for its conditional cross-covariance, not for the predicted score range of the probe itself. For decisions that require a numeric tolerance, estimate it on held-out models whose coverage and lineage resemble the intended use, and report both the residual task set and the error on a fixed target set. Report successful and attempted panels separately where availability is uncertain.
+
+\paragraph{Where the evidence stops.} MTEB's support-based catalogue favors commonly run English embedding tasks and excludes long-tail benchmarks; findings from the wide suite cannot be transferred directly to wide generative scorecards. The generative suites are relatively narrow. Scores mix metrics and item populations, so a raw score point is a modeling and reporting choice, not a claim that all metrics have equal utility. Suite members can share data or protocols; our analysis does not measure independence or causal skill transfer. The masked-history experiment imposes one particular direction of selective reporting with frozen test labels; it does not identify the actual missingness mechanism. Complete-row results are subject to selection bias. Neither publisher, provider nor architecture is a reliable model family graph; fine-tunes, aliases, and common base models can cross group boundaries. The OLL split by submission date may include derivatives of earlier models. With few dominant clusters, bootstrap intervals can be unstable and should be read as conditional descriptive intervals. We do not estimate evaluation runtime savings: one benchmark can cost much more than another, and none were rerun here.
+
+\paragraph{Responsible use.} The forecasts can guide evaluation prioritization, but should not be published as measurements. In safety, fairness, or procurement decisions, errors on a single target may outweigh average savings. Inferred scores can hide deficits or reward models optimized on a predictable panel. Label inferred entries, retain direct evaluations of consequential tasks, and audit a rotating measurement sample on the actual deployment population. This study does not establish that any safety or fairness evaluation can be omitted.
+
+\clearpage
+\bibliographystyle{plainnat}
+\bibliography{refs}
+
+\clearpage
+\appendix
+\section{Algebra and numerical checks}\label{app:algebra}
+\paragraph{Gaussian conditioning and linear projection.} With $A=\Sigma_{:S}\Sigma_{SS}^{-1}$, the centered residual $Y-\mu-A(Y_S-\mu_S)$ is uncorrelated with $Y_S$ and has covariance $C^S$. Orthogonality certifies the minimum among affine predictors under finite second moments, by expanding any alternative error as the residual plus a linear function of $Y_S-\mu_S$ and an intercept. In the jointly Gaussian case uncorrelated blocks are independent (their joint characteristic function factors), so the same predictor is the conditional mean and minimizes squared loss among all measurable predictors. Conditioning a second time on $j$ gives $C^{S\cup\{j\}}=C^S-C^S_{:j}C^S_{j:}/C^S_{jj}$, with $C^S_{jj}>0$ by positive definiteness and $j\notin S$. Taking the diagonal sum over $T$ proves Eq.~\eqref{eq:gain}. Direct removal remains a concept even if no score was archived at a probe, but the formula itself is for noiseless successful reveals of the entire chosen set.
+
+\paragraph{Adaptivity and absence of a submodular guarantee.} For a response-adaptive policy, condition on its independent random seed and on any terminal sequence of task indices and revealed scores. The choice of each subsequent index is a function of earlier observations. Given all observed values on that path, the fact that this path was chosen supplies no additional restriction on the unobserved coordinates. Thus the conditional covariance is that for the resulting set $S$, not for an outcome-selected subpopulation conditional only on $S$. At exactly $k$ tasks the expected conditional risk is an average over terminal sets, at least $\min_{|S|=k}R_T(S)$. The argument assumes fixed $P,T$, a known homogeneous Gaussian prior, and no failed probes. It does not extend to latent regimes with response-dependent covariance. For non-submodularity, take independent standard normals $A,B,E,H$, one target $Y=A+E$, and probes $Z=B$, $W=A+B+H$. Querying $Z$ initially gives zero gain on $Y$. Given $W$, the conditional covariance of $Y,Z$ is $-1/3$ and variance of $Z$ is $2/3$, giving gain $1/6>0$. This violates diminishing returns on a disjoint fixed target set. Even if every probe is itself a target, a variant fails: replace $Y$ with nine targets $Y_i=A+E_i$ having independent standard normal noise. The full-target gain of $Z$ is $2$ initially (its own variance and its contribution to predicting $W$) and $2/3+9/6>2$ after observing $W$.
+
+\paragraph{Penalized covariance update.} In standardized units, for $\alpha=M\lambda/(1-\lambda)$ the penalty subtracted from log likelihood is $\alpha(\log\det\Sigma+\tr(\Sigma^{-1}))/2$. In the expected complete-data objective, both the penalty and likelihood contribute to the log determinant; the trace argument becomes the centered expected scatter plus $\alpha I$. Differentiating in the precision matrix (positive definite) yields Eq.~\eqref{eq:em}; with the updated mean the corresponding precision objective is strictly concave. Center and scale are fixed observed-data quantities, so this is a regularized fit conditional on those estimates, not a calibrated Bayesian posterior. An entirely unobserved history row is excluded. The mean-fill ablation uses just the initialization and its covariance shrinkage, not the conditional expected variances.
+
+\paragraph{Implementation check.} The synthetic test uses a seeded four-factor covariance plus positive diagonal noise, with a disjoint target block. For each prefix from zero to five probes, it compares analytic MSE with squared errors on independently generated Gaussian rows. The rank-one covariance updates also match direct conditional solves up to numerical roundoff. Tests include a suppressor example, a complete-history shrinkage check, and validation that replacing unqueried test values by missing entries does not alter predictions. The synthetic scores are not used in any leaderboard result or to choose hyperparameters.
+
+\section{Additional diagnostics}\label{app:additional}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{generated/audit_curves.pdf}
+\caption{Fixed-target RMSE over attempted budgets. In each fold all methods score the same target blocks and models. This scores all archived tasks across rotating target blocks, so it cannot reward a method just for running the hard targets. Shading is the pointwise 95\% cluster interval for \method.}\label{fig:audit}
+\end{figure}
+\begin{table}[h]
+\centering\small
+\caption{Risk calibration and tail error at the representative deployment budgets. Fitted conditional RMSE uses the actual successful archived probes and archived target mask for each evaluated row. It is a plug-in diagnostic, not a confidence bound. Unclipped error is measured before projecting forecasts to the score domain.}\label{tab:risk}
+\begin{tabular}{lrrrrrrr}\toprule
+Holdout & $k$ & Fitted & Unclipped & MAE & Tail MAE & Visible & Rows\\ \midrule
+\tableinput{generated/risk_rows.tex}
+\bottomrule\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering\small
+\caption{Sensitivity to row withholding and complete-row restriction (\method). For MTEB complete rows the same group-fold fits are reused; the change is only which rows can be scored. Audit holds target blocks fixed across policies within each regime.}\label{tab:splits}
+\begin{tabular}{llrrrrrr}\toprule
+Leaderboard & Sensitivity & Rows & $k$ & Group RMSE & RMSE & Audit RMSE & Visible\\ \midrule
+\tableinput{generated/sensitivity_rows.tex}
+\bottomrule\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering\small
+\caption{Conditional risk optimization on small suites. The max gap is the largest fitted trace excess relative to the fitted exact optimum across fold-budget pairs. ``Same'' counts exact set matches (ties settled deterministically). Right: test RMSE difference \method{} minus Exact for the representative budget.}\label{tab:exact}
+\begin{tabular}{lrrrrl}\toprule
+Holdout & Fold-budgets & Same & Max gap & $k$ & $\Delta$ [95\% CI]\\ \midrule
+\tableinput{generated/exact_rows.tex}
+\bottomrule\end{tabular}
+\end{table}
+
+\begin{table}[ht]
+\centering\small
+\caption{Backtest cardinalities and fitted dependence. $|\rho|$ is the fold median of median absolute off-diagonal correlations of the fitted covariance. Iter reports the maximum number of EM iterations among native fits; full histories use a closed-form fit.}\label{tab:fit}
+\setlength{\tabcolsep}{5.5pt}
+\begin{tabular}{lrrrrrrr}\toprule
+Holdout & Train min & Train max & Test min & Test max & $|\rho|$ & Iter & At cap*\\ \midrule
+\tableinput{generated/fit_rows.tex}
+\bottomrule\end{tabular}\\[2pt]
+{\footnotesize * Number of fits not meeting the stopping tolerance.}
+\end{table}
+
+\begin{table}[h]
+\centering\small
+\caption{Six largest Open LLM architecture groups. \method{} deployment RMSE at $k=2$ when an architecture is held out and when its rows are randomly folded. Each condition scores what its own panel has not run. Row-level error within one architecture is not a separate population confidence interval.}\label{tab:arch}
+\begin{tabular}{lrrr}\toprule
+Architecture & Held-out rows & Architecture fold & Random row\\ \midrule
+\tableinput{generated/arch_rows.tex}
+\bottomrule\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering\small
+\caption{Post-hoc EM cap sensitivity on grouped MTEB. Each thinned condition uses the first original mask per fold (not all five as in Table~\ref{tab:stress}). Difference is the paired change for cap 500 minus cap 80; overlap is mean number of identical probes across the two fits. Convergence count is out of five folds.}\label{tab:cap}
+\begin{tabular}{lrrrlrr}\toprule
+History & $k$ & Cap 80 & Cap 500 & $\Delta$ [95\% CI] & Overlap & Converged\\ \midrule
+\tableinput{generated/cap_rows.tex}
+\bottomrule\end{tabular}
+\end{table}
+\clearpage
+\section{Data, parameters, and reproducibility}\label{app:reproduce}
+\paragraph{Extraction.} MTEB results: \url{https://github.com/embeddings-benchmark/results}, commit \texttt{6dabbcc68c28ea5f180ce7df79347b3ca9cc6383}. Retain JSONs at the model/revision/task level where the embedded task name matches the filename and the test entries contain exactly one with language list \texttt{[eng-Latn]}. Retain finite numeric \texttt{main\_score} in $[-1,1]$. Pick the revision with most eligible tasks per model (lexicographic ties). Form publisher groups using the lowercased prefix before the first double underscore (the full directory name if there is none). Assign a publisher to catalogue discovery when the first eight hexadecimal digits of SHA-256 of its publisher string prefixed with \texttt{catalogue-v1:} give residue zero modulo five. Rank the tasks by their maximum number of matching revision/subset pairs among discovery models with at least 30 eligible scores, take the first 60, and freeze the modal revision/subset pair (lexicographic ties). On non-discovery rows keep only those pairs, and retain models with at least 10 outcomes. This construction uses archive coverage to decide inclusion, but no held-out scores set covariance parameters or panels. The exported catalogue records the exact tasks, fingerprints and discovery support.
+
+Open LLM Leaderboard v2: \url{https://huggingface.co/datasets/open-llm-leaderboard/contents}, commit \texttt{9c09a7cae43334062a82cb164f2ef255013dafa2}. Extract six raw columns in $[0,1]$ (not the chance-adjusted or aggregate metrics), exclude flagged rows, sort by submission date then evaluation name, and keep the first occurrence of a full model name and then each nonempty model revision hash. Architecture labels are used as recorded. HELM Lite: \url{https://crfm.stanford.edu/helm/lite/v1.13.0/}, release v1.13.0 \texttt{groups/core\_scenarios.json}. Use scenario scores in the Accuracy table, dropping the Model and Mean win rate columns. Provider is the prefix before the first underscore of the first available run-spec model identifier. For HELM and Open LLM forecast clipping is $[0,1]$; for MTEB we use $[-1,1]$ to allow negative correlation scores. Open LLM and HELM release files are downloaded from the upstream servers; the package does not redistribute their raw archives under an assumed license. The MTEB repository is marked CC0-1.0 in the GitHub repository metadata; the OLL table has no declared dataset license in its card, and licenses for the individual HELM scenarios were not verified.
+
+\paragraph{Comparators and masks.} We use one standardized covariance eigenvector for Rank1, keeping the fitted variances by adding taskwise residual diagonal terms. KNN averages up to 15 neighbors with the target observed, with standardized Euclidean distances averaged over shared successful probes and with at least half of those probes shared. With no candidate it uses the observed training column mean; at zero probes we use the conditional fit intercept for this comparator. For additional histories we independently mask training entries that were originally observed, using Bernoulli retention 0.5 (MCAR) or $0.85-0.70(r-0.5)/n$ (MNAR), where $r$ is that score's within-column rank among the $n$ observed training values, giving tied values average ranks. Test data and outer folds remain unchanged; the five independent masks per fold are averaged within row, and intervals condition on those masks. Acquisition, inference and comparison are rerun under each mask. The native and thinned evaluations record the number of EM fits not reaching tolerance (\UnconvergedNative{} native; \UnconvergedStress{} of \StressFits{} thinned fits). We did not silently overwrite these runs. A post-hoc check with an iteration cap of 500 converged on all grouped native fits and on the first mask replicate in each fold for both thinned histories. At $k=8$ and $k=32$, the selected sets were unchanged in these checks and the largest absolute change in cohort RMSE was \CapMaxDelta{} points (Table~\ref{tab:cap}). We did not run the longer cap for the other mask replicates or the MTEB row split.
+
+\paragraph{Execution.} The supplied README lists Python/package versions, exact data URLs and hashes, random seeds, execution commands, and artifact mapping for all tables and figures. The pipeline runs on CPU without loading or evaluating any of the source models. Full curves, paired contrasts, probe choices, convergence logs and row-loss records are regenerated by that pipeline. Text and code were prepared with an AI coding assistant; no language model is a component of acquisition, prediction, or score construction.
+
+\clearpage
+\input{checklist}
+\end{document}

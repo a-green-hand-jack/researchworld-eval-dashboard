@@ -1,0 +1,1102 @@
+--- PAGE 1 ---
+      Which Benchmarks Should We Run?
+  Whole-Task Probes for Predicting Leaderboard Scores
+
+
+
+
+                              Anonymous Author(s)
+                                                    Affiliation
+                                           Address
+                                       email
+
+
+                                   Abstract
+
+ 1        An evaluator with an incomplete history of model scores can run a few benchmarks
+ 2         on a new model and predict the rest. Which benchmarks should they run, and
+ 3        how many are enough? We evaluate a greedy rule that picks benchmarks by the
+ 4           reduction in fitted prediction variance on the targets. To isolate information gained
+ 5         from which tasks were measured, we match the predicted targets across methods
+ 6          and hold out groups of models from fitting and tuning. At four probes on a 72-task
+ 7           English MTEB catalog, Trace reduces mean absolute error from 5.45 to 4.77 score
+ 8           points versus uniform queries with the same predictor (paired gain 0.68, 95%
+ 9          group-reweighting range 0.56–0.81; 197 models). But on those same probes a
+10           nonlinear neighbor predictor achieves 4.52 points, and thinning the historical scores
+11            raises Trace’s error to 6.27. Trace first stays below a five-point mean error at 3
+12          probes on the supported MTEB panel, but never does so on thinned MTEB or
+13         on the fixed-audit HELM Lite panel. On the six-task Open LLM board it takes
+14             just 1 probe on average. The number needed depends on historical coverage, the
+15            predictor, and whether the target is a fixed set of tasks or whatever remains after
+16          measurement.
+
+
+17  1  Introduction
+
+18 A leaderboard records what previous models scored, not just which models ranked first. If scores on
+19   distinct benchmarks co-vary, a new model’s score on one benchmark can inform what it would score
+20  on another. This creates a decision before running the evaluation: given an allowance of k whole
+21  benchmarks, choose which to run and predict the remaining scores. The unit is one benchmark run,
+22  not one example, a fixed number of tokens, or a GPU-hour. Our aim is to predict numerical scores
+23   rather than infer a latent ability or reproduce a ranking.
+
+24  There are two reasons the decision is difficult. First, highly variable or strongly correlated tasks can
+25  be redundant with each other; what matters is the incremental information about the targets after the
+26   earlier choices. Second, a method can look better at predicting the unmeasured tasks by measuring
+27  the hardest-to-predict tasks directly. That is legitimate for completing a scorecard but does not show
+28   that the measured scores were more informative about the same unknowns. Missing archival scores
+29  pose a separate problem: a test cell without a recorded outcome cannot adjudicate a prediction.
+
+30 We make three contributions. First, we implement an overlap-regularized score covariance and a
+31  greedy, target-aware design, Trace, which uses only historical scores and the new model’s k measured
+32  scores. We derive its marginal selection rule and delineate what it does not optimize. Second, we
+33  run paired comparisons on an incomplete embedding leaderboard and two generative leaderboards,
+34  including a fixed-target test that isolates query choice under an identical predictor and a separate
+35  whole-catalog completion test. Third, we quantify the budget for a specified mean-error tolerance
+36  alongside model-level tails. At small budgets informative probes help, but changing the predictor
+
+
+     Submitted to 40th Conference on Neural Information Processing Systems (NeurIPS 2026). Do not distribute.
+--- PAGE 2 ---
+37  can help as much or more. Even a mean below tolerance should not be treated as a certificate for a
+38   particular model.
+
+39  2  Related work
+
+40  Shortening a benchmark versus skipping whole benchmarks. Polo et al. [2024b] use representative
+41  examples and item response theory to estimate aggregate benchmark scores from a small number of
+42  item responses. Kipnis et al. [2025] exploit item and ability redundancy to construct a sparse battery
+43  from several reasoning and knowledge benchmarks. Those methods can be complementary to our
+44   cost model: they require item-level histories and retain the option to take measurements within a task.
+45 We treat each recorded task metric as indivisible and assume only leaderboard aggregates. MTEB and
+46 HELM curate diverse evaluation settings [Muennighoff et al., 2022, Liang et al., 2023]; BenchBench
+47   studies sensitivity in benchmark agreement tests [Perlitz et al., 2024]. Agreement is relevant but does
+48  not compare query subsets at equal size on the same numerical targets.
+
+49  Score prediction and design. Ruan et al. [2024] relate public-model benchmark performance to
+50  low-dimensional capabilities and scaling, including predicting downstream agentic scores from
+51  simpler benchmarks. Polo et al. [2024a] use low-dimensional skills and resource scaling within
+52  model families for multi-benchmark prediction. We focus on which scores to acquire when neither
+53  resource metadata nor performance of smaller members of the new model’s family is a required
+54   input. We do not compare against those systems under their native information assumptions. Our
+55   selector is a Bayesian A-type experimental-design rule on the target coordinates, related to sensor
+56  selection [Joshi and Boyd, 2009]. The factor baseline uses iterative rank truncation, related to low-
+57  rank matrix completion [Mazumder et al., 2010], but is not the nuclear-norm Soft-Impute algorithm.
+58  Our contribution is the task-level decision and matched empirical comparison, not priority for the
+59  conditioning formula or a general claim about every leaderboard.
+
+60  3  Methods
+
+61  3.1  Prediction and selection under a shared covariance
+
+62  Let X ∈[0, 1]m×p be the historical table with missing entries, and let Y ∈[0, 1]p be a new row.
+63  Let A be the allowed probe set, T the target set, and S ⊆A the chosen probes. For now assume
+64 A ∩T = ∅. A practical predictor clips the conditional linear estimate to [0, 1]:
+
+
+                                               S                                         byT = clip[0,1]  bµT + bΣT                                                      bΣ−1SS(yS −bµS)   ,                        (1)
+                                C··|S = bΣ −bΣ·S bΣ−1SS bΣS·.                                             (2)
+65  Without probes, the estimate is the column mean. This is the conditional mean and median in an
+66  unclipped Gaussian working model. Without Gaussianity and given exact moments it is still the
+67  best affine predictor under squared loss: subtracting its coefficient from any other coefficient adds
+68  a nonnegative quadratic form to the risk. Indeed, the residual is uncorrelated with the probe vector
+69  and its covariance is the Schur complement in Eq. (2). These statements do not assume a Gaussian
+70  leaderboard in the experiments.
+
+71  Using an unclipped Gaussian with known parameters and fixed S, expected total squared error is
+72  tr(CT T |S). Conditioning once more on coordinate j subtracts C·j|SCj·|S/Cjj|S. The decrease on
+73  the targets is therefore
+                    Pt∈T C2tj|S
+                               ∆j(S; T) =                   .                                   (3)
+                                                    Cjj|S
+74  Trace takes the largest decrease, updates C, and repeats to budget. This greedily prioritizes covariance
+75  with the targets that is not already explained by previous probes. At each prefix no new-model scores
+76  are required to choose the next probe. In the Gaussian model the covariance does not depend on
+77  probe values. The estimated loss need not match held-out loss, and minimizing trace is not generally
+78  equivalent to minimizing MAE: Gaussian expected MAE sums conditional standard deviations
+79  times p 2/π rather than conditional variances. Nor is the variance reduction generally submodular;
+80  suppressor variables can make a probe more useful after conditioning. Appendix C verifies both the
+81  update and a counterexample.
+
+
+                                           2
+--- PAGE 3 ---
+    Table 1: Leaderboard panels. “Fit obs.” is the mean fraction of observed fit cells across folds after
+     catalog selection. “Core” denotes models contributing at least one replay in which the largest budget
+    was feasible. Models with no eligible replay are not silently imputed for evaluation. Group definitions
+     are proxies for model relatedness.
+
+            Snapshot    Rows parsed   Tasks   Fit obs. (%)  Core models  Core groups
+
+        MTEB             459     72          37.7          197          73
+          Open LLM         4494      6        100.0         4494        3865
+        HELM Lite           91     10          99.9           91          20
+
+
+
+ 82  To predict the actual remaining tasks in a deployment, set T to the full catalog during selection. A
+ 83   task’s fitted variance becomes zero once it is measured, so the same update evaluates the residual
+ 84   risk on the complement. This design values both measuring difficult tasks and obtaining information
+ 85  about others. For predetermined priorities one may instead weight terms in Eq. (3); neither weighted
+ 86   targets nor unequal costs are tested here.
+
+ 87  3.2  Incomplete history and competing methods
+
+ 88 We compute each column’s mean and standard deviation from its observed fit scores; estimate
+ 89  each off-diagonal correlation on rows where both tasks were observed; and set it to zero for a
+ 90  constant pair or fewer than four shared scores. A pair with nab observations is downweighted by
+ 91  nab/(nab + 20). The resulting correlation matrix need not be positive semidefinite. We floor its
+ 92  eigenvalues, renormalize the diagonal to one, shrink it toward the identity, and rescale by the observed
+ 93  standard deviations. This stabilizes conditioning without treating filled-in cells as ground truth. It does
+ 94  not correct selective reporting or guarantee valid covariance estimation under MNAR (missing not at
+ 95  random). The shrinkage strength is selected on validation groups, shared across the covariance-based
+ 96   selectors (Appendix B).
+
+ 97  Probe-selection controls (same predictor). Uniform uses nested uniformly random panels, averaging
+ 98   losses over eight draws. Entropy greedily maximizes the conditional variance of the next probe, the
+ 99  Gaussian log-determinant increment for the selected measurements; it does not explicitly target the
+100  unmeasured scores. Static ranks probes by Eq. (3) at S = ∅without recomputing gains. No overlap
+101  weighting replaces the overlap attenuation by one but preserves the minimum co-observation rule and
+102  retunes diagonal shrinkage; it tests the regularization policy rather than one fixed hyperparameter.
+
+103  Prediction controls (same Trace panels). Factor learns task loadings by iterating a rank-truncated
+104  SVD on standardized historical scores, holding observed entries fixed, then fits a new model vector by
+105  ridge regression on its measured probes. Neighbors averages nearby historical models in standardized
+106  probe space, penalizes missing probe scores, and uses only neighbors with an observed score on the
+107   target. It can represent nonlinear relationships. Each uses validation-selected complexity on the same
+108  folds and probe budgets as Trace. The median prior uses no probes. These comparisons separate
+109   selection from prediction; they are not a search over all predictor–selector combinations.
+
+110  4  Experimental design
+
+111  Snapshots and units.  We use the pinned MTEB results snapshot, the six raw scores in the Open
+112 LLM Leaderboard snapshot, and ten HELM Lite v1.13.0 core scenario metrics. MTEB rows are
+113  embedding models, not generative LLMs; the other boards use generative models. We fit separate
+114   predictors. In each MTEB fit fold we retain a common catalog of 72 well-supported English tasks,
+115   select a single comparable version per task, and never use the test rows for column or variant selection.
+116  Table 1 reports the parsed and fixed-support cohorts; Appendix A gives exact filters, versions and
+117   splits. Score loss is in native metric points (100 times a difference of unit-scale scores), not relative
+118  percentage improvement.
+
+119  Cold-row, group-disjoint fit and tuning.  Within each dataset, group model rows by namespace
+120  (MTEB), recorded base-model connected components (Open), or named model series (HELM).
+121  Assign whole groups to five size-balanced bins. For each test bin, the next bin is validation, and
+122  the other three are fit. No test scores are used for moments, candidate selection, or tuning. Exact
+
+
+                                           3
+--- PAGE 4 ---
+    Table 2: Fixed-target mean MAE (points, lower is better), at k = 4. Table 1 gives core model and
+    group counts; MTEB thin has exactly the natural-history test keys. Bold is the lowest unrounded
+     point estimate, not a significance marker. Factor and Neighbors share the Trace probes.
+
+                Predictor / selector   MTEB  MTEB thin  Open LLM  HELM Lite
+
+             Median prior             9.29         9.40         9.09        10.96
+              Uniform                 5.45         6.82         4.63         6.60
+                  Static                    5.04         6.44         4.63         6.26
+               Entropy                  5.35         6.79         4.63         6.23
+                Factor                   4.89         5.70         4.82         6.19
+               Neighbors               4.52         6.00         3.46         5.86
+           No overlap weighting     4.59         5.99         4.62         6.02
+               Trace                    4.77         6.27         4.63         6.14
+
+
+
+123  group exclusion is enforced per fold; unofficial derivations across groups can still exist. The thin
+124 MTEB stress retains each previously observed fit cell independently with probability 0.35. It leaves
+125  the fold assignments, task catalog, validation availability, and all test masks and scores unchanged.
+126  This intervention tests thinning of historical labels, not the effect of selecting a different contributor
+127  population or replacing MNAR by MCAR.
+
+
+128  Fixed-target comparison.  For each fold, partition the catalog at random into three chunks and
+129   rotate each chunk through the audit role; repeat with three seeded permutations. An audit chunk T is
+130  never eligible to be probed. Among its complement, replay exactly k scores from the row’s recorded
+131  candidate tasks. Availability on this candidate side is known before selecting (as a replay constraint),
+132  but not the values. The scoring side uses only the recorded audit cells; its missingness mask is not
+133  provided to the selector. This makes the target identity and support identical across methods for a
+134  given model, rotation and budget. The main curve keeps only model–rotations where the maximum
+135  budget is feasible and at least one audit value is known (the core). We also report the budget-eligible
+136  cohort with only the current budget required. The whole-catalog check instead allows every task to
+137  be selected and uses the method’s observed unmeasured complement; the number of scored cells per
+138  model at fixed k is still matched. It uses the validated covariance parameters without retuning.
+
+
+139  Analysis.  Average absolute error within each replay, then across eligible replays of a model, then
+140  equally across models. Uniform draws are averaged within replay. The focal contrast is Uniform
+141  minus Trace MAE at k = 4 in the MTEB core; a practical difference is 0.5 points (one tenth of an
+142   illustrative five-point target). Fixed-support budget curves use the same model–rotation keys at every
+143  k; a budget meets tolerance only when its mean and every larger tested mean also meet it. We quantify
+144  heterogeneity by the 90th percentile of model-level MAE and the fraction of models at or below five
+145   points. For paired contrasts we reweight test groups jointly across methods and budgets using 4,000
+146   cluster bootstrap draws. Percentile ranges are pointwise panel-composition sensitivity, conditional on
+147  the fitted folds and task partitions, not full sampling intervals for new corpora. Reweighting changes
+148  which observed groups matter, and does not account for overlapping training folds, omitted lineages,
+149  or source shift.
+
+
+150  5  Results
+
+151  5.1  Informative probes improve fixed-target prediction at small budgets
+
+152  Figure 1 shows how error and coverage change with budget. At four probes, Trace lowers MTEB
+153  core MAE by 0.68 points versus Uniform (95% range 0.56–0.81), clearing the practical margin under
+154  group reweighting. It improves 185 of 197 model-level errors, but worsens 12. A group-weighted
+155   instead of model-weighted mean gives 0.67 points; deleting any one group gives 0.65 to 0.70. On the
+156  broader cohort at the same budget (260 models), Trace gets 4.60 points and the gain is 0.59 [0.49,
+157   0.70]; the lower endpoint no longer clears the margin. At zero probes the broader cohort covers 306
+158  models; only 197 have usable replays at the largest budget. Low-count entries outside that support
+159  are not evidence for or against generalization.
+
+
+                                           4
+--- PAGE 5 ---
+                        Trace      Uniform      Median prior       Factor      Neighbors
+                                                       (b) MTEB, budget-eligible
+            (a) MTEB, fixed support                     306   260        Eligible240models            197
+       10                                      10
+
+        8                                       8
+
+        6                                       6                 (points)
+      MAE  4                                       4
+        2                                       2
+
+        0                                       0
+           0  2  4    8    12   16         24      0  2  4    8    12   16         24
+                         Probes k                                 Probes k
+            (c) Open LLM, fixed support               (d) HELM Lite, fixed support
+
+        8                                      10
+
+                                                8
+        6                     (points)                                         6
+        4
+        MAE                                         4
+        2                                                2
+
+        0                                       0
+           0       1       2       3       4       0    1    2    3    4          6
+                         Probes k                                 Probes k
+
+     Figure 1: Error versus number of task runs. Dashed horizontal reference: five points. Fixed-support
+     panels (a), (c), and (d) use the core model–rotations (197, 4494, and 91 models); the budget-eligible
+   MTEB panel (b) includes additional models at small budgets (top axis shows selected counts). Every
+    method predicts the same recorded audit targets within each replay. Lines join tested budgets; they
+    do not interpolate outcomes. See Fig. 2 for uncertainty on the selection contrast.
+
+
+160  At k = 4, the same-covariance controls show that neither targeting once nor taking high-variance
+161  probes captures the whole gain (Table 2). Recomputing the target-aware rule improves upon Static by
+162  0.27 points [0.19, 0.35]; it improves upon Entropy by 0.59 [0.37, 0.80]. However, overlap attenuation
+163   is not required for low error: removing it and retuning the diagonal shrinkage lowers MTEB error
+164   (the ablation minus Trace is -0.17 points [-0.29, -0.07]). More generally, the value of selecting over a
+165  uniform panel falls as the probe pool is exhausted. On Open LLM it declines from 1.56 points at
+166  k = 1 to zero at k = 4: at that budget all four candidates are measured and the rules query identical
+167   sets. HELM shows a 0.46 point gain at k = 4 [0.31, 0.64], with less improvement at the maximum
+168  budget; this is not universality across budgets or tasks.
+
+
+169  5.2  Historical support and predictor choice limit what selection alone delivers
+
+170  Retaining roughly one in three historical scores lowers MTEB fit density from 37.7% to 13.2%.
+171  At k = 4, Trace degrades by 1.51 points [1.21, 1.87] on exactly the same model–rotations. It still
+172  beats Uniform by 0.55 [0.43, 0.67], but at k = 24 the sign reverses: Uniform minus Trace is -0.16
+173   [-0.25, -0.08] (Fig. 2). This is a controlled loss of historical labels, not a claim that these archives’
+174  natural missingness acts randomly. Large fitted reductions need not be real reductions when task
+175   relationships are weakly estimated.
+
+176 A better query policy does not settle which predictor to use. At k = 4, Neighbors using Trace’s probes
+177  has the lowest MAE on each natural board in Table 2; Factor has the lowest error under thinning. On
+178  Open LLM, Neighbors lowers the error from 4.63 to 3.46 points without measuring any additional
+179   scores. On thin MTEB, Factor lowers the error from 6.27 to 5.70 points. The comparison does not
+
+
+                                           5
+--- PAGE 6 ---
+                                                           Natural history      35% retained history           1.5
+           Trace
+           1.0
+  −                         (points)
+         MAE 0.5               Uniform   0.0
+
+
+                0  1  2  3  4     6     8          12         16                    24
+                                              Probes k
+
+     Figure 2: Benefit of choosing probes, with the same Gaussian predictor. Positive values favor Trace
+     over Uniform on the 197 MTEB core models in 73 namespace groups. Each band is a pointwise 95%
+     range over paired group reweighting. Only k = 4 was the focal comparison; other budgets reveal the
+    shape and possible reversals. The dotted reference marks 0.5 points.
+
+     Table 3: First sustained budget for a mean-error tolerance on each fixed-support board. Dashes mean
+    no tested budget stays below the specified tolerance. Q90 is the 90th percentile of model MAEs, and
+     the last column is the share of models individually at or below five points at k = 4. Model counts are
+     in Table 1.
+
+           Board        Policy    ≤8  ≤5  ≤3  Q90 at k = 4  ≤5 at k = 4 (%)
+
+        MTEB       Trace        1     3     –           6.76               64.5
+                       Uniform      1     8     –           7.61               51.3
+                        Neighbors     1     2     –           6.37               73.1
+        MTEB thin   Trace        1     –     –           9.20               34.0
+                       Uniform      2     –     –           9.95               26.4
+                        Neighbors     1     –     –           8.99               48.2
+          Open LLM   Trace        1     1     –           7.36               63.1
+                       Uniform      1     3     –           7.36               63.1
+                        Neighbors     1     1     –           6.50               79.1
+       HELM Lite   Trace        1     –     –           8.69               46.2
+                       Uniform      2     –     –           8.93               42.9
+                        Neighbors     1     –     –           9.18               47.3
+
+
+
+180  require selecting each predictor’s preferred panel, so it shows room for improvement from changing
+181  the mapping from observed to unknown scores alone. At higher budgets the ranking need not persist:
+182  on the natural MTEB core Trace overtakes Neighbors at the higher tested budgets. Detailed paired
+183   contrasts are in Table 6 and the accompanying result files.
+
+184  5.3  How many probes are enough?
+
+185  At five points of mean MAE, the empirical MTEB core answer is 3 whole probes for Trace, versus 8
+186   for Uniform and fewer for Neighbors (Table 3). Requiring the sustained threshold in 97.5% of group
+187  reweightings would move Trace to 6; this sensitivity is not a calibrated guarantee. Under thinning the
+188  threshold is not reached even at 24 probes. On fixed audit tasks in HELM Lite it is not reached even
+189   at 6, whereas on Open LLM, Trace first reaches it with 1 probe. These conclusions depend on the
+190   loss threshold: at three points none of the three policies shown in Table 3 reaches a sustained crossing
+191  on the fixed-audit boards. Even at k = 4, only 127 of 197 MTEB core models are within five points
+192   in mean absolute audit error, and the 90th-percentile error is 6.76 points. A budget that is adequate
+193   for average forecasting need not be adequate for decisions about the tails.
+
+194  5.4  Completing the scorecard is a different test
+
+195  When any task may be measured, Trace outperforms Uniform on the method-specific remaining
+196   entries of all three boards at k = 4 (Table 4). On Open LLM the operational gain is 3.13 points,
+197  even though there is no room for selection in the fixed-target design at this budget. In whole-catalog
+
+
+                                           6
+--- PAGE 7 ---
+     Table 4: Whole-catalog completion at k = 4: the MAEs and paired Uniform-minus-Trace gain are for
+    each method’s own observed unmeasured cells. The final column is the pointwise group-reweighting
+     range for the gain. A different count and different task identities from the fixed-audit comparison are
+     intended.
+
+             Board       Models   Trace   Entropy  Uniform  Gain   95% range
+
+         MTEB         203    4.88      5.09       5.44   0.56   [0.39, 0.73]
+            Open LLM     4494    1.99      1.99       5.12   3.13   [2.97, 3.28]
+         HELM Lite      91    4.85      4.93       6.75   1.90   [1.39, 2.36]
+
+
+
+198  completion the designer can choose any four of six tasks and leave only two tasks to predict; it
+199  can prefer to directly measure tasks it would predict poorly. The two results therefore coexist: the
+200  end-to-end scorecard comparison captures a useful acquisition-and-prediction policy, not a gain in
+201  predicting the same two benchmarks. As a deployment heuristic, optimize the trace over the full
+202  catalog for scorecard completion, or over a predeclared protected set if the specific predictions matter.
+
+203  5.5  Checking the variance objective
+
+204  On Open LLM we enumerate every feasible panel on the matched audit rotations. Greedy’s largest
+205  plug-in objective gap is 0.61% of prior trace risk (Table 5), and it is trivially optimal when only
+206  one probe is allowed or all candidates are included. This measures accuracy in optimizing the fitted
+207   objective, not accuracy of the objective as a proxy for test error. Comparing the fitted square root of
+208  mean variance with the square root of observed unclipped mean squared error on the same audited
+209   cells, MTEB at k = 4 gives 9.22 versus 7.35 points; thin MTEB gives 12.78 versus 9.55. The fitted
+210  variance orders choices but should not be read as calibrated uncertainty or used alone to decide a
+211  budget; Fig. 3 shows the natural-history curves.
+
+212  6  Discussion and limitations
+
+213  The practical lesson is to validate the panel and the predictor together on unseen groups, then choose
+214  k against a tolerance appropriate to the use. An acceptable mean error can coexist with high tail errors.
+215  Report which scores were measured and which were inferred, and keep direct runs for high-stakes
+216  outcomes or out-of-support models. Unmarked inferred scores could conceal regressions, privilege
+217  over-represented families or tasks, or invite gaming against a known panel.
+
+218  There are limits to what this replay identifies. Missing archival scores are not future ground truth:
+219  two populations can have identical recorded values and differ arbitrarily in the unrecorded cells.
+220  Replays condition on candidate availability, whereas a live evaluator can attempt unrecorded tasks
+221  and may encounter failures or unknown compatibility. The wider MTEB curve improves coverage of
+222  sparse rows but not of missing audit labels. The English catalog is intentionally limited to commonly
+223  co-measured tasks; it excludes much of multilingual MTEB. The generative panels are narrow,
+224   historical and scored with different processes. Namespace, family-name and recorded base-model
+225   links do not capture all common ancestry, temporal drift, or overlap in evaluation data and model
+226   pretraining. We do not claim that model groups or task versions have independent latent skills. Each
+227  measured task costs one unit; heterogeneous evaluation costs, latency, item subsampling, adaptive
+228  panels and true prospective measurements remain open. The pointwise group ranges are conditional
+229   sensitivity summaries and do not measure those uncertainties.
+
+230  7  Conclusion
+
+231 A budgeted evaluator can do better than drawing benchmarks uniformly when past scores reveal
+232  informative probes. On MTEB the benefit survives thinning at four probes but reverses under that
+233   stress at the largest budget. Error floors and changes in the best predictor argue against a universal k.
+234  Evaluation should report both accuracy on matched targets and the operational completion objective.
+
+
+
+
+
+                                           7
+--- PAGE 8 ---
+235  References
+
+236  Siddharth Joshi and Stephen Boyd. Sensor selection via convex optimization. IEEE Transactions on
+237     Signal Processing, 57(2):451–462, 2009. URL https://web.stanford.edu/~boyd/papers/
+238    pdf/sensor_selection.pdf.
+
+239  Alex Kipnis, Konstantinos Voudouris, Luca M. Schulze Buschoff, and Eric Schulz. metabench:
+240   A sparse benchmark of reasoning and knowledge in large language models. In International
+241    Conference on Learning Representations, 2025. URL https://arxiv.org/abs/2407.12844.
+
+242  Percy Liang, Rishi Bommasani, Tony Lee, Dimitris Tsipras, Dilara Soylu, Michihiro Yasunaga, Yian
+243    Zhang, Deepak Narayanan, Yuhuai Wu, Ananya Kumar, Benjamin Newman, Binhang Yuan, Bobby
+244    Yan, Ce Zhang, Christian Cosgrove, Christopher D. Manning, Christopher Ré, Diana Acosta-Navas,
+245    Drew A. Hudson, Eric Zelikman, Esin Durmus, Faisal Ladhak, Frieda Rong, Hongyu Ren, Huaxiu
+246    Yao, Jue Wang, Keshav Santhanam, Laurel Orr, Lucia Zheng, Mert Yuksekgonul, Mirac Suzgun,
+247    Nathan Kim, Neel Guha, Niladri Chatterji, Omar Khattab, Peter Henderson, Qian Huang, Ryan
+248     Chi, Sang Michael Xie, Shibani Santurkar, Surya Ganguli, Tatsunori Hashimoto, Thomas Icard,
+249     Tianyi Zhang, Vishrav Chaudhary, William Wang, Xuechen Li, Yifan Mai, Yuhui Zhang, and Yuta
+250    Koreeda. Holistic evaluation of language models. Transactions on Machine Learning Research,
+251    2023. URL https://arxiv.org/abs/2211.09110.
+
+252  Rahul Mazumder, Trevor Hastie, and Robert Tibshirani.  Spectral regularization algorithms for
+253     learning large incomplete matrices. Journal of Machine Learning Research, 11:2287–2322, 2010.
+254   URL https://www.jmlr.org/papers/volume11/mazumder10a/mazumder10a.pdf.
+
+255  Niklas Muennighoff, Nouamane Tazi, Loïc Magne, and Nils Reimers. MTEB: Massive text em-
+256    bedding benchmark. arXiv preprint arXiv:2210.07316, 2022. URL https://arxiv.org/abs/
+257    2210.07316.
+
+258  Yotam Perlitz, Ariel Gera, Ofir Arviv, Elron Bandel, Asaf Yehudai, Eyal Shniel, Michal Shmueli-
+259     Scheuer, and Leshem Choshen. Do these LLM benchmarks agree? fixing benchmark evaluation
+260    with BenchBench. arXiv preprint arXiv:2407.13696, 2024. URL https://arxiv.org/abs/
+261    2407.13696.
+
+262  Felipe Maia Polo, Seamus Somerstep, Leshem Choshen, Yuekai Sun, and Mikhail Yurochkin. Sloth:
+263     Scaling laws for LLM skills to predict multi-benchmark performance across families.  arXiv
+264     preprint arXiv:2412.06540, 2024a. URL https://arxiv.org/abs/2412.06540.
+
+265  Felipe Maia Polo, Lucas Weber, Leshem Choshen, Yuekai Sun, Gongjun Xu, and Mikhail Yurochkin.
+266    tinyBenchmarks: Evaluating LLMs with fewer examples. In Proceedings of the 41st International
+267    Conference on Machine Learning, 2024b. URL https://arxiv.org/abs/2402.14992.
+
+268  Yangjun Ruan, Chris J. Maddison, and Tatsunori Hashimoto. Observational scaling laws and the
+269     predictability of language model performance. arXiv preprint arXiv:2405.10938, 2024. URL
+270    https://arxiv.org/abs/2405.10938.
+
+
+
+
+
+                                           8
+--- PAGE 9 ---
+271 A  Sources, score harmonization and split construction
+
+
+272  MTEB.  The  results  repository  https://github.com/embeddings-benchmark/results
+273  (CC0-1.0 per repository metadata) is pinned to 6dabbcc68c28ea5f180ce7df79347b3ca9cc6383.
+274 We decode entries from the result JSONs, requiring a bounded main_score, singleton English
+275  language code (eng-Latn or en), and a test, validation or dev split. Two entries with differing
+276  scores at an otherwise identical model/revision/task/subset/dataset-revision/split key are excluded
+277  as ambiguous; identical values collapse to one. Per directory, keep the model revision with the
+278  most distinct eligible task names, preferring non-external on ties and then lexicographic order.
+279  This uses the presence of entries (not their magnitude) before splitting to construct a row, so our
+280  estimand is for those archived rows rather than an arbitrary revision. The task key includes dataset
+281   revision, split and language subset; records lacking a dataset revision use the literal unknown key and
+282  are not assumed to match any known revision. For each task name, within fit rows only, keep the
+283  highest-count variant with at least max(15, ⌈0.15mfit⌉) scores. Break ties by test, validation, dev,
+284  then lexical subset and revision. Retain the 72 most-observed task names, breaking ties by name,
+285  and index them alphabetically. The selected variants are published per fold in runs/catalog.csv.
+286  Actual minimum task counts across the five MTEB fits are 85 under natural coverage and 20 under
+287  thinning; the fold-level median off-diagonal overlap ranges from 75 to 91 naturally and 10 to 10 in
+288  the thinned histories. We group by the publisher part of the repository directory name (before the
+289  double underscore, lowercased); we do not try to infer every adapted lineage.
+
+
+290  Open LLM  Leaderboard.  The  dataset  card  and  pinned  parquet  are   at  https:
+291  //huggingface.co/datasets/open-llm-leaderboard/contents,              commit
+292  9c09a7cae43334062a82cb164f2ef255013dafa2;  the card does not  declare a  dataset  li-
+293  cense. From 4576 submitted rows take six raw scores: IFEval, BBH, MATH Lvl 5, GPQA, MUSR,
+294  and MMLU-PRO (do not use normalized scores or the average). Drop flagged rows, then deduplicate
+295  lowercase full names by most valid scores, earliest submission date, then evaluation name. Build
+296  groups as connected components of fully qualified submitted and recorded base-model names, even
+297  when a base is not itself scored. Missing or invalid links supply no edge. An isolated submission is a
+298  singleton proxy group, not a verified independent family. The resulting score matrix is complete; it
+299  does not test naturally missing history in this source.
+
+
+300 HELM Lite.  Use groups/core_scenarios.json in the v1.13.0 public results release linked at
+301  https://crfm.stanford.edu/helm/lite/v1.13.0/. Use the ten task columns of the Accuracy
+302   table, not mean win rate. These are NarrativeQA (F1); NaturalQuestions open-book and closed-
+303  book (F1); OpenbookQA (EM); MMLU (EM); MATH (Equivalent/CoT); GSM8K, LegalBench and
+304  MedQA (EM); and WMT 2014 (BLEU-4), as displayed by HELM. The code repository is Apache-
+305   2.0; source data terms can differ by scenario and are not independently licensed here. Model series
+306  are grouped by normalized name prefixes, keeping e.g., Llama versions together, Mistral/Mixtral
+307   together, and Gemini/PaLM-2 together. scripts/prepare.py contains the complete mapping. The
+308   archival case has one absent score.
+
+
+309  Fold and replay generation.  Within a dataset, process groups by decreasing size and break ties by
+310  SHA-256 of the global seed, dataset and group ID. Assign each group to the currently smallest of five
+311  bins (ties to smaller bin index). The test role of bin f has validation bin (f + 1) mod 5. Within each
+312   fold, the generator splits each of three random permutations into near-equal thirds for audit rotation.
+313  Audit positions and ties are fixed before observing new-model scores. In each rotation we hash no
+314   target outcomes: the probe rule only gets the full target identities and the mask of archived feasible
+315  candidate scores. Core eligibility requires each included replay to support the largest budget, without
+316  requiring every seed or rotation to be eligible for its model. At the focal MTEB cell there are 1621
+317  such model–rotations and 30981 evaluated model–rotation–task cells, with repeated tasks not treated
+318  as independent units. On Open, the corresponding counts are 40446 and 80892; on HELM they are
+319  817 and 2719. In the whole-catalog completion check, a model must have at least one recorded task
+320   left at maximum budget; each has a single complement replay, averaged over eight permutations for
+321  Uniform. No score estimations are generated in the paper for truly unrecorded test cells as putative
+322   truth.
+
+
+                                           9
+--- PAGE 10 ---
+323 B  Implementation and computational cost
+
+324  Means and standard deviations are measured on available fit scores (population convention), and
+325  scales floored at 10−6. Pairwise Pearson correlation is centered on the overlap. After attenuation
+326  the correlation diagonal is set to one. Symmetric eigendecomposition floors eigenvalues at 10−6
+327  (not necessarily the nearest correlation matrix); redivide by the resulting marginal scales and set
+
+328      bΣ = D{(1 −λ)R + λI}D for observed scale matrix D. Choose λ ∈{0.03, 0.15, 0.40, 0.70} by
+329  lowest mean replay MAE on validation groups, using the Uniform draws at the common budgets
+330  from {1, 4, 8} that are in the dataset grid. For the overlap-off arm use a separate choice with zero
+331   attenuation parameter. Validation budgets are given equal weight per eligible model–rotation–budget,
+332  not upweighted if training scores are missing. There is no refit after selection. The Gaussian prediction
+333  uses a positive-definite solve, not an explicit inverse. Selector ties go to the first candidate in fold task
+334   order, and tuning ties to the first enumerated setting. At k = 0 the covariance, factor and neighbor
+335   predictors use fit column means and the median control uses medians.
+
+336  For Factor, put zero at missing standardized training cells. Iterate 30 times: compute an SVD, keep
+337  rank r, reconstruct, and replace missing values while preserving observed values. With singular
+338  vectors Vr and values σj from the last SVD, the loadings are L = Vr diag(                                q max(σ2j /mfit, 10−6)).
+339  Estimate new-row coefficients by minimizing ∥(yS −ˆµS)/ˆσS −LSb∥22 + 0.2∥b∥22; map LT b back
+340   to score units. Validation searches ranks 1, 2, 4, 8 capped at the smaller matrix dimension minus
+341  one. For Neighbors, if historical model i has Pi of the k measured probes, rank by average squared
+342  standardized discrepancy over Pi, plus 1 −|Pi|/k. Exclude models with no shared probes, and break
+343  distance ties by input row order (sorted ID). On each target average the scores of the closest q valid
+344   historical rows; if there are none use the fit column mean. Select q ∈{5, 15, 40, 100} on validation.
+345  Both alternatives validate on the Trace panels from the fitted covariance, and all final errors use
+346   clipping.
+347  For a dense implementation, pairwise sufficient statistics cost O(mp2) time, eigenvalue repair O(p3),
+348  and storing the fit matrix and covariance O(mp + p2) space. A greedy selection uses at most
+349  O(kp2) time via rank-one updates; a conditional prediction costs O(k3 + k2|T|) for the solve plus
+350   multiplication, with reusable coefficients for identical sets. Exhaustive enumeration is exponential
+351   in the worst case and used only in the small diagnostic. For the core experiment the fit, tuning and
+352  evaluation shards used 3.8 single-thread CPU minutes in total with peak resident memory 344 MiB
+353   (Intel Xeon Gold 6230, no accelerator; excludes download, parsing, shard reduction and plotting).
+354  See the replication README for the full entry point, exact output provenance, and environment.
+355  Reproducing the analyses does not train or run any of the underlying language models.
+
+
+356 C  Risk identity, a counterexample, and diagnostics
+
+357  Let Y have finite covariance Σ and denote centered subvectors by Z = Y −µ. For fixed S and T,
+358  the residual E = ZT −ΣT SΣ−1SSZS has zero covariance with ZS. For any alternate affine residual
+359 E + d −HZS, its mean squared norm is E∥E∥2 + ∥d∥2 + tr(HΣSSH⊤). Thus Eq. (1) before
+360  clipping minimizes affine squared loss and E∥E∥2 = tr(CT T |S). Under Gaussianity the same zero
+361  cross-covariance ensures independence, so E has this law given the actual measurements. Its marginal
+362  medians (and means) are zero, giving the absolute-loss statement coordinatewise. Applying the
+363  same affine residual calculation to the single residualized probe Yj −E(Yj | YS) yields the rank-one
+364  update and Eq. (3). With Gaussianity the derivation is conditional on the observed probes, and
+365  without it the update is an algebraic identity in the linear projection risk, not a guarantee on the actual
+366  value-dependent conditional risk.
+
+
+367  Greedy need not be optimal.  Let U, V, E, W be independent standard Gaussians, the target be                                 √
+368  V , and the available probes 10U, 10U + V + 0.1E, and V +  0.1W. This covariance is positive
+369   definite since the loading matrix is nonsingular. The first two probes together nearly cancel the large
+370  nuisance 10U; the second probe’s variance reduction grows after conditioning on the first, violating                       √
+371  diminishing returns. Greedy first uses V +  0.1W, then 10U + V + 0.1E. At two probes its target
+372  residual variance is 0.0908, versus 0.0099 for the first two probes as a pair. scripts/theory.py
+373   verifies all subsets by an independent orthogonal projection of target loadings, and checks squared
+
+
+                                           10
+--- PAGE 11 ---
+374  prediction error using 200,000 Gaussian draws (maximum proportional discrepancy 0.24%). This is
+375  a known-answer verification, not a substitute for a leaderboard evaluation.
+
+
+                                Observed, unclipped          Plug-in prediction
+              MTEB               Open LLM             HELM Lite
+       15
+                                                            15
+                                  10                 (points) 10                                                   10
+
+                                   5         risk  5                                                             5
+         Root  0                          0                          0
+           0  4  8     16     24     0         2         4     0      2      4      6
+                  Probes k                   Probes k                   Probes k
+
+     Figure 3: Risk calibration on fixed-support natural-history panels (197, 4494, and 91 models). Plug-in:
+     root of averaged diagonal conditional variances; observed: root of averaged squared residuals before
+     score clipping. These use the same known audit cells and weights. Curves are estimators of risk, not
+     prediction intervals or uncertainty bands.
+
+
+     Table 5: Open LLM fixed-target exhaustive check. Instances count model–rotations, not independent
+     panels. For each case, the gap is greedy residual trace minus minimum feasible residual trace, as a
+     share of prior trace at that audit chunk. The expected objective uses the fitted Gaussian model; these
+     are not test-error gaps.
+
+                  k   Instances   Suboptimal  Mean gap (%)  Max gap (%)
+
+                   1     40446           0            0.00           0.00
+                   2     40446        3594            0.01           0.21
+                   3     40446        3594            0.04           0.61
+                   4     40446           0            0.00           0.00
+
+
+376 D  Paired effect ledger and scope
+
+377  Table 6 gives same-target contrasts. Full curves, squared losses, success counts, paired ranges, budget
+     thresholds, and group sensitivity are in results/.
+
+    Table 6: At k = 4, comparator minus Trace MAE (score points).  Positive values favor Trace;
+     negative values favor the named comparator. Both arms of every entry use the same models and audit
+     tasks (support in Table 1). The unrounded outputs and pointwise group ranges for all cells are in
+    results/paired.csv.
+
+               Reference        MTEB  MTEB thin  Open LLM  HELM Lite
+
+              Uniform                 0.68         0.55         0.00         0.46
+             Median prior             4.53         3.13         4.46         4.82
+                Factor                   0.13         -0.57         0.19         0.05
+               Neighbors               -0.24         -0.27         -1.17         -0.27
+               Entropy                  0.59         0.51         0.00         0.09
+                  Static                    0.27         0.17         0.00         0.12
+           No overlap weighting     -0.17         -0.28         -0.01         -0.12
+
+
+378
+
+379  AI use disclosure.  An autonomous language-model coding agent designed, implemented, ran and
+380  drafted this study. Supplied code generates results from archived scores without an LLM judge or
+381  score estimator. No independent human review or replication was performed.
+
+
+
+
+                                           11
+--- PAGE 12 ---
+382  NeurIPS Paper Checklist
+
+383         1. Claims
+384          Question: Do the main claims made in the abstract and introduction accurately reflect the
+385           paper’s contributions and scope?
+
+386         Answer: [Yes]
+387            Justification: Sections 4 and 5 define the observed-score target and report both the focal
+388           estimate and its boundaries.
+
+389           Guidelines:
+390                • The answer [N/A] means that the abstract and introduction do not include the claims
+391            made in the paper.
+392                • The abstract and/or introduction should clearly state the claims made, including the
+393                contributions made in the paper and important assumptions and limitations. A [No] or
+394              [N/A] answer to this question will not be perceived well by the reviewers.
+395                • The claims made should match theoretical and experimental results, and reflect how
+396            much the results can be expected to generalize to other settings.
+397                •  It is fine to include aspirational goals as motivation as long as it is clear that these goals
+398                are not attained by the paper.
+399         2. Limitations
+
+400           Question: Does the paper discuss the limitations of the work performed by the authors?
+
+401         Answer: [Yes]
+402            Justification: Section 6 discusses missing outcomes, proxies for relatedness, data and
+403          temporal shift, heterogeneous task costs, and how score inference can fail.
+
+404           Guidelines:
+
+405                • The answer [N/A] means that the paper has no limitation while the answer [No] means
+406                  that the paper has limitations, but those are not discussed in the paper.
+407                • The authors are encouraged to create a separate “Limitations” section in their paper.
+408                • The paper should point out any strong assumptions and how robust the results are to
+409                violations of these assumptions (e.g., independence assumptions, noiseless settings,
+410             model well-specification, asymptotic approximations only holding locally). The authors
+411               should reflect on how these assumptions might be violated in practice and what the
+412                implications would be.
+413                • The authors should reflect on the scope of the claims made, e.g., if the approach was
+414               only tested on a few datasets or with a few runs. In general, empirical results often
+415              depend on implicit assumptions, which should be articulated.
+416                • The authors should reflect on the factors that influence the performance of the approach.
+417               For example, a facial recognition algorithm may perform poorly when image resolution
+418                   is low or images are taken in low lighting. Or a speech-to-text system might not be
+419              used reliably to provide closed captions for online lectures because it fails to handle
+420                technical jargon.
+421                • The authors should discuss the computational efficiency of the proposed algorithms
+422              and how they scale with dataset size.
+423                • If applicable, the authors should discuss possible limitations of their approach to
+424               address problems of privacy and fairness.
+425                • While the authors might fear that complete honesty about limitations might be used by
+426               reviewers as grounds for rejection, a worse outcome might be that reviewers discover
+427                 limitations that aren’t acknowledged in the paper. The authors should use their best
+428              judgment and recognize that individual actions in favor of transparency play an impor-
+429                  tant role in developing norms that preserve the integrity of the community. Reviewers
+430                 will be specifically instructed to not penalize honesty concerning limitations.
+431         3. Theory assumptions and proofs
+
+432           Question: For each theoretical result, does the paper provide the full set of assumptions and
+433          a complete (and correct) proof?
+
+
+                                           12
+--- PAGE 13 ---
+434         Answer: [Yes]
+435            Justification: Section 3 and Appendix C give the conditions, the linear prediction and risk
+436             identities, and a non-submodular witness. The theory is not a guarantee for estimated or
+437           clipped forecasts.
+
+438           Guidelines:
+
+439                • The answer [N/A] means that the paper does not include theoretical results.
+440                • All the theorems, formulas, and proofs in the paper should be numbered and cross-
+441                referenced.
+442                • All assumptions should be clearly stated or referenced in the statement of any theorems.
+443                • The proofs can either appear in the main paper or the supplemental material, but if
+444                they appear in the supplemental material, the authors are encouraged to provide a short
+445               proof sketch to provide intuition.
+446                • Inversely, any informal proof provided in the core of the paper should be complemented
+447             by formal proofs provided in appendix or supplemental material.
+448                • Theorems and Lemmas that the proof relies upon should be properly referenced.
+449         4. Experimental result reproducibility
+
+450           Question: Does the paper fully disclose all the information needed to reproduce the main ex-
+451           perimental results of the paper to the extent that it affects the main claims and/or conclusions
+452           of the paper (regardless of whether the code and data are provided or not)?
+
+453         Answer: [Yes]
+
+454             Justification: The replication bundle gives source versions, split roles, tuning configurations,
+455           the executable experiment and a display replay; see Appendices A and B.
+
+456           Guidelines:
+
+457                • The answer [N/A] means that the paper does not include experiments.
+458                •  If the paper includes experiments, a [No] answer to this question will not be perceived
+459               well by the reviewers: Making the paper reproducible is important, regardless of
+460              whether the code and data are provided or not.
+461                •  If the contribution is a dataset and/or model, the authors should describe the steps taken
+462                 to make their results reproducible or verifiable.
+463                • Depending on the contribution, reproducibility can be accomplished in various ways.
+464               For example, if the contribution is a novel architecture, describing the architecture fully
+465              might suffice, or if the contribution is a specific model and empirical evaluation, it may
+466              be necessary to either make it possible for others to replicate the model with the same
+467                 dataset, or provide access to the model. In general. releasing code and data is often
+468              one good way to accomplish this, but reproducibility can also be provided via detailed
+469                 instructions for how to replicate the results, access to a hosted model (e.g., in the case
+470                of a large language model), releasing of a model checkpoint, or other means that are
+471                appropriate to the research performed.
+472                • While NeurIPS does not require releasing code, the conference does require all submis-
+473                sions to provide some reasonable avenue for reproducibility, which may depend on the
+474                nature of the contribution. For example
+475                  (a)  If the contribution is primarily a new algorithm, the paper should make it clear how
+476                     to reproduce that algorithm.
+477                 (b)  If the contribution is primarily a new model architecture, the paper should describe
+478                    the architecture clearly and fully.
+479                  (c)  If the contribution is a new model (e.g., a large language model), then there should
+480                      either be a way to access this model for reproducing the results or a way to reproduce
+481                   the model (e.g., with an open-source dataset or instructions for how to construct
+482                    the dataset).
+483                 (d) We recognize that reproducibility may be tricky in some cases, in which case
+484                    authors are welcome to describe the particular way they provide for reproducibility.
+485                    In the case of closed-source models, it may be that access to the model is limited in
+486               some way (e.g., to registered users), but it should be possible for other researchers
+487                     to have some path to reproducing or verifying the results.
+
+
+                                           13
+--- PAGE 14 ---
+488         5. Open access to data and code
+489           Question: Does the paper provide open access to the data and code, with sufficient instruc-
+490            tions to faithfully reproduce the main experimental results, as described in supplemental
+491           material?
+492         Answer: [Yes]
+493             Justification: The accompanying archive supplies the code and runnable commands to fetch
+494           the pinned public inputs without accounts; it does not relicense or redistribute upstream
+495           snapshots.
+496           Guidelines:
+497                • The answer [N/A] means that paper does not include experiments requiring code.
+498                • Please see the NeurIPS code and data submission guidelines (https://neurips.cc/
+499             public/guides/CodeSubmissionPolicy) for more details.
+500                • While we encourage the release of code and data, we understand that this might not
+501              be possible, so [No] is an acceptable answer. Papers cannot be rejected simply for not
+502               including code, unless this is central to the contribution (e.g., for a new open-source
+503              benchmark).
+504                • The instructions should contain the exact command and environment needed to run to
+505               reproduce the results. See the NeurIPS code and data submission guidelines (https:
+506             //neurips.cc/public/guides/CodeSubmissionPolicy) for more details.
+507                • The authors should provide instructions on data access and preparation, including how
+508                 to access the raw data, preprocessed data, intermediate data, and generated data, etc.
+509                • The authors should provide scripts to reproduce all experimental results for the new
+510               proposed method and baselines. If only a subset of experiments are reproducible, they
+511               should state which ones are omitted from the script and why.
+512                • At submission time, to preserve anonymity, the authors should release anonymized
+513                versions (if applicable).
+514                • Providing as much information as possible in supplemental material (appended to the
+515                paper) is recommended, but including URLs to data and code is permitted.
+516         6. Experimental setting/details
+517           Question: Does the paper specify all the training and test details (e.g., data splits, hyperpa-
+518           rameters, how they were chosen, type of optimizer) necessary to understand the results?
+519         Answer: [Yes]
+520            Justification: Section 4 and Appendices A–B specify the split roles, eligibility, candidate
+521           grid and selection procedure; effective settings are archived per fold.
+522           Guidelines:
+523                • The answer [N/A] means that the paper does not include experiments.
+524                • The experimental setting should be presented in the core of the paper to a level of detail
+525                  that is necessary to appreciate the results and make sense of them.
+526                • The full details can be provided either with the code, in appendix, or as supplemental
+527                 material.
+528         7. Experiment statistical significance
+529           Question: Does the paper report error bars suitably and correctly defined or other appropriate
+530           information about the statistical significance of the experiments?
+531         Answer: [Yes]
+532            Justification: Figure 2 and Section 4 explain the shared group-level reweighting. The
+533           reported ranges are conditional sensitivity estimates, not confidence intervals for arbitrary
+534            future boards.
+535           Guidelines:
+536                • The answer [N/A] means that the paper does not include experiments.
+537                • The authors should answer [Yes] if the results are accompanied by error bars, confidence
+538                  intervals, or statistical significance tests, at least for the experiments that support the
+539             main claims of the paper.
+
+
+                                           14
+--- PAGE 15 ---
+540                • The factors of variability that the error bars are capturing should be clearly stated (for
+541              example, train/test split, initialization, random drawing of some parameter, or overall
+542               run with given experimental conditions).
+543                • The method for calculating the error bars should be explained (closed form formula,
+544                  call to a library function, bootstrap, etc.)
+545                • The assumptions made should be given (e.g., Normally distributed errors).
+546                •  It should be clear whether the error bar is the standard deviation or the standard error
+547                of the mean.
+548                •  It is OK to report 1-sigma error bars, but one should state it. The authors should
+549                preferably report a 2-sigma error bar than state that they have a 96% CI, if the hypothesis
+550                of Normality of errors is not verified.
+551                • For asymmetric distributions, the authors should be careful not to show in tables or
+552                 figures symmetric error bars that would yield results that are out of range (e.g., negative
+553                 error rates).
+554                • If error bars are reported in tables or plots, the authors should explain in the text how
+555               they were calculated and reference the corresponding figures or tables in the text.
+556         8. Experiments compute resources
+557           Question: For each experiment, does the paper provide sufficient information on the com-
+558           puter resources (type of compute workers, memory, time of execution) needed to reproduce
+559           the experiments?
+560         Answer: [Yes]
+561            Justification: Appendix B and the README identify the CPU, threads, runtime, memory
+562          and measurement boundaries.
+563           Guidelines:
+564                • The answer [N/A] means that the paper does not include experiments.
+565                • The paper should indicate the type of compute workers CPU or GPU, internal cluster,
+566                or cloud provider, including relevant memory and storage.
+567                • The paper should provide the amount of compute required for each of the individual
+568               experimental runs as well as estimate the total compute.
+569                • The paper should disclose whether the full research project required more compute
+570                than the experiments reported in the paper (e.g., preliminary or failed experiments that
+571                 didn’t make it into the paper).
+572         9. Code of ethics
+573          Question: Does the research conducted in the paper conform, in every respect, with the
+574         NeurIPS Code of Ethics https://neurips.cc/public/EthicsGuidelines?
+575         Answer: [Yes]
+576            Justification: This study uses public aggregate benchmark results, runs no human-facing
+577           experiments, and discusses limitations, attribution and risks of misrepresenting predicted
+578            scores.
+579           Guidelines:
+580                • The answer [N/A] means that the authors have not reviewed the NeurIPS Code of
+581                 Ethics.
+582                •  If the authors answer [No], they should explain the special circumstances that require a
+583                deviation from the Code of Ethics.
+584                • The authors should make sure to preserve anonymity (e.g., if there is a special consid-
+585                 eration due to laws or regulations in their jurisdiction).
+586       10. Broader impacts
+587          Question: Does the paper discuss both potential positive societal impacts and negative
+588            societal impacts of the work performed?
+589         Answer: [Yes]
+590             Justification: Section 6 describes the benefits of reducing evaluation burden and the risks of
+591           hiding regressions or encouraging gaming with unmarked inferred scores.
+
+
+                                           15
+--- PAGE 16 ---
+592           Guidelines:
+
+593                • The answer [N/A] means that there is no societal impact of the work performed.
+594                •  If the authors answer [N/A] or [No], they should explain why their work has no societal
+595               impact or why the paper does not address societal impact.
+596                • Examples of negative societal impacts include potential malicious or unintended uses
+597                   (e.g., disinformation, generating fake profiles, surveillance), fairness considerations
+598                    (e.g., deployment of technologies that could make decisions that unfairly impact specific
+599                groups), privacy considerations, and security considerations.
+600                • The conference expects that many papers will be foundational research and not tied
+601                 to particular applications, let alone deployments. However, if there is a direct path to
+602              any negative applications, the authors should point it out. For example, it is legitimate
+603                 to point out that an improvement in the quality of generative models could be used to
+604                generate Deepfakes for disinformation. On the other hand, it is not needed to point out
+605                 that a generic algorithm for optimizing neural networks could enable people to train
+606              models that generate Deepfakes faster.
+607                • The authors should consider possible harms that could arise when the technology is
+608               being used as intended and functioning correctly, harms that could arise when the
+609               technology is being used as intended but gives incorrect results, and harms following
+610              from (intentional or unintentional) misuse of the technology.
+611                •  If there are negative societal impacts, the authors could also discuss possible mitigation
+612                 strategies (e.g., gated release of models, providing defenses in addition to attacks,
+613             mechanisms for monitoring misuse, mechanisms to monitor how a system learns from
+614               feedback over time, improving the efficiency and accessibility of ML).
+
+615       11. Safeguards
+
+616          Question: Does the paper describe safeguards that have been put in place for responsible
+617            release of data or models that have a high risk for misuse (e.g., pre-trained language models,
+618         image generators, or scraped datasets)?
+
+619         Answer: [N/A]
+
+620            Justification: No model weights, new user data, or high-risk generative capabilities are
+621            released. The code processes public task aggregates.
+
+622           Guidelines:
+
+623                • The answer [N/A] means that the paper poses no such risks.
+624                • Released models that have a high risk for misuse or dual-use should be released with
+625                necessary safeguards to allow for controlled use of the model, for example by requiring
+626                  that users adhere to usage guidelines or restrictions to access the model or implementing
+627                 safety filters.
+628                • Datasets that have been scraped from the Internet could pose safety risks. The authors
+629               should describe how they avoided releasing unsafe images.
+630                • We recognize that providing effective safeguards is challenging, and many papers do
+631               not require this, but we encourage authors to take this into account and make a best
+632                  faith effort.
+
+633       12. Licenses for existing assets
+
+634          Question: Are the creators or original owners of assets (e.g., code, data, models), used in
+635           the paper, properly credited and are the license and terms of use explicitly mentioned and
+636           properly respected?
+
+637         Answer: [No]
+
+638             Justification: Sources and versions are credited in Appendix A, but the Open LLM data card
+639          does not declare a data license and the scenario-level HELM licenses were not individually
+640             verified. The original snapshots are fetched, not redistributed.
+
+641           Guidelines:
+
+642                • The answer [N/A] means that the paper does not use existing assets.
+643                • The authors should cite the original paper that produced the code package or dataset.
+
+
+                                           16
+--- PAGE 17 ---
+644                • The authors should state which version of the asset is used and, if possible, include a
+645            URL.
+646                • The name of the license (e.g., CC-BY 4.0) should be included for each asset.
+647                • For scraped data from a particular source (e.g., website), the copyright and terms of
+648                service of that source should be provided.
+649                • If assets are released, the license, copyright information, and terms of use in the
+650              package should be provided. For popular datasets, paperswithcode.com/datasets
+651               has curated licenses for some datasets. Their licensing guide can help determine the
+652                 license of a dataset.
+653                • For existing datasets that are re-packaged, both the original license and the license of
+654                the derived asset (if it has changed) should be provided.
+655                • If this information is not available online, the authors are encouraged to reach out to
+656                the asset’s creators.
+
+657       13. New assets
+
+658           Question: Are new assets introduced in the paper well documented and is the documentation
+659          provided alongside the assets?
+
+660         Answer: [Yes]
+
+661            Justification: The accompanying implementation is documented with its input schema,
+662          provenance, license, instructions and limitations; the bundle provides no new underlying
+663            dataset or learned model.
+
+664           Guidelines:
+
+665                • The answer [N/A] means that the paper does not release new assets.
+666                • Researchers should communicate the details of the dataset/code/model as part of their
+667               submissions via structured templates. This includes details about training, license,
+668                 limitations, etc.
+669                • The paper should discuss whether and how consent was obtained from people whose
+670                 asset is used.
+671                • At submission time, remember to anonymize your assets (if applicable). You can either
+672                 create an anonymized URL or include an anonymized zip file.
+
+673       14. Crowdsourcing and research with human subjects
+
+674           Question: For crowdsourcing experiments and research with human subjects, does the paper
+675           include the full text of instructions given to participants and screenshots, if applicable, as
+676           well as details about compensation (if any)?
+
+677         Answer: [N/A]
+
+678             Justification: No crowdsourcing or research with human subjects was conducted.
+
+679           Guidelines:
+
+680                • The answer [N/A] means that the paper does not involve crowdsourcing nor research
+681               with human subjects.
+682                • Including this information in the supplemental material is fine, but if the main contribu-
+683                 tion of the paper involves human subjects, then as much detail as possible should be
+684               included in the main paper.
+685                • According to the NeurIPS Code of Ethics, workers involved in data collection, curation,
+686                or other labor should be paid at least the minimum wage in the country of the data
+687                  collector.
+
+688       15. Institutional review board (IRB) approvals or equivalent for research with human
+689           subjects
+
+690          Question: Does the paper describe potential risks incurred by study participants, whether
+691          such risks were disclosed to the subjects, and whether Institutional Review Board (IRB)
+692           approvals (or an equivalent approval/review based on the requirements of your country or
+693             institution) were obtained?
+
+694         Answer: [N/A]
+
+
+                                           17
+--- PAGE 18 ---
+695            Justification: No participants were recruited and only public model-score aggregates were
+696           analyzed.
+697           Guidelines:
+698                • The answer [N/A] means that the paper does not involve crowdsourcing nor research
+699               with human subjects.
+700                • Depending on the country in which research is conducted, IRB approval (or equivalent)
+701           may be required for any human subjects research. If you obtained IRB approval, you
+702               should clearly state this in the paper.
+703                • We recognize that the procedures for this may vary significantly between institutions
+704              and locations, and we expect authors to adhere to the NeurIPS Code of Ethics and the
+705                guidelines for their institution.
+706                • For initial submissions, do not include any information that would break anonymity (if
+707                 applicable), such as the institution conducting the review.
+708       16. Declaration of LLM usage
+709          Question: Does the paper describe the usage of LLMs if it is an important, original, or
+710           non-standard component of the core methods in this research? Note that if the LLM is used
+711          only for writing, editing, or formatting purposes and does not impact the core methodology,
+712             scientific rigor, or originality of the research, declaration is not required.
+713         Answer: [Yes]
+714            Justification: Appendix D discloses autonomous language-model assistance in research
+715           design, implementation, execution and drafting. No language model is invoked by the score
+716           prediction or reporting code.
+717           Guidelines:
+718                • The answer [N/A] means that the core method development in this research does not
+719                involve LLMs as any important, original, or non-standard components.
+720                • Please refer to our LLM policy in the NeurIPS handbook for what should or should not
+721              be described.
+
+
+
+
+
+                                           18

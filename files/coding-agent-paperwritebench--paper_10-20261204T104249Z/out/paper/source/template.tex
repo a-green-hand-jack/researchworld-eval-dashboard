@@ -1,0 +1,307 @@
+\documentclass{article}
+
+% Default: two-column preprint. Define \NeurIPSSingleColumn for the
+% unmodified NeurIPS submission layout.
+\ifdefined\NeurIPSSingleColumn
+  \usepackage{neurips_2025}
+\else
+  \usepackage[preprint]{neurips_2025}
+\fi
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{draftwatermark}
+\SetWatermarkText{AI-Generated}
+\SetWatermarkScale{0.5}
+\SetWatermarkColor[gray]{0.6}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\graphicspath{{figures/}}
+\usepackage{microtype}
+\usepackage{xspace}
+\usepackage[hidelinks]{hyperref}
+\setcitestyle{numbers,square,comma}
+
+\newcommand{\sys}{EXP-Bench\xspace}
+\newcommand{\alljudge}{\ensuremath{\mathrm{All}^{\checkmark}}\xspace}
+\newcommand{\allexec}{\ensuremath{\mathrm{All}{\cdot}E^{\checkmark}}\xspace}
+\newcommand{\iecheck}{\ensuremath{I{\cdot}E}\xspace}
+\newcommand{\paperabstract}{A research agent can write plausible code or state the expected result without running an experiment that supports its conclusion. We introduce EXP-Bench to measure whether agents can carry out a specified AI research experiment from design through interpretation. The benchmark contains 461 experiments and 12,737 fine-grained subtasks derived semi-automatically from 51 ICLR and NeurIPS 2024 papers and their public repositories. Each task supplies a research question, a high-level method, and a repository with answer-revealing artifacts masked. The protocol separately evaluates design, implementation, execution, and conclusion using reference-based judging, containerized execution, and an integrity monitor. Across seven agent--model configurations, individual stages receive substantially more credit than complete experiments: OpenHands with Claude 3.7 Sonnet scores 35.0\% on implementation and 33.2\% on execution, but only 0.4\% on the joint criterion. The highest reported joint rate is 0.5\%, for OpenHands with o3-mini. The results show why evaluating design, code, execution, or conclusions in isolation can overstate how reliably agents turn a prescribed research question into executable evidence.}
+
+\title{EXP-Bench: Can AI Conduct AI Research Experiments?}
+\author{Anonymous Author}
+
+\begin{document}
+\ifdefined\NeurIPSSingleColumn
+  \maketitle
+  \begin{abstract}\paperabstract\end{abstract}
+\else
+  \twocolumn[{
+    \csname @maketitle\endcsname
+    \begin{abstract}\paperabstract\end{abstract}
+  }]
+  \thispagestyle{empty}
+  \csname @notice\endcsname
+\fi
+
+\section{Introduction}
+
+Consider asking a coding agent whether an architectural change improves an image classifier at a comparable computational cost. The agent must choose the correct baselines and metrics, wire them into the training and evaluation code, obtain measurements, and interpret those measurements. An implementation can look faithful but fail to run; a script can run while omitting the baseline; a conclusion can agree with a paper without being supported by the submitted experiment. Evaluating these artifacts separately is useful for debugging, but none is sufficient evidence that the question was answered experimentally.
+
+Benchmarks cover related but distinct parts of this workflow. Repository-level software tasks measure whether a patch resolves a specified issue \citep{jimenez2023swe,yang2024swe}. ML engineering environments ask whether an agent improves a target metric under constraints \citep{huang2023mlagentbench,chan2024mlebench,nathani2025mlgymnewframework}. Paper-scale replication measures whether an agent can reconstruct the results of an entire study \citep{starace2025paperbench}. We instead ask whether an agent can complete one specified experiment using the paper's masked repository, and which stages account for the gap between partial and joint success.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{exp-bench-overview-v2.jpg}
+  \caption{EXP-Bench evaluates one experiment at a time. The agent receives a research question, a high-level method, and starter code. It designs and implements the experiment, executes it, and writes a conclusion. Separate evaluation signals expose partial progress; the strict joint score requires all stages to pass. The scores in the diagram are illustrative.}
+  \label{fig:overview}
+\end{figure*}
+
+\sys turns experiments from peer-reviewed AI papers into tasks with a common input--output contract (Figure~\ref{fig:overview}). Each task has a structured design, an implementation reference derived from the source code, and an expected conclusion. A semi-automated pipeline aligns PDFs with code and checks candidate reference runs against source expectations. We mask answer-bearing artifacts while retaining code that researchers would ordinarily reuse. The target is faithful experimentation under a specified protocol, not invention of a novel method or replication of an entire paper.
+
+Three contributions follow. First, we construct 461 experiment tasks from 51 ICLR and NeurIPS 2024 papers, with 12,737 granular requirements for diagnosing performance. Second, we combine reference-based grading with an independent execution check and integrity monitoring, and report both phase-level and conjunctive metrics. Third, we use the protocol to study seven agent--model configurations. Some have appreciable implementation and execution scores, but none exceeds 0.5\% on the strict joint score on its execution-checked subset. Category slices, failure labels, and cost--time summaries show what the headline score alone cannot: where agents make progress and where the submitted workflow breaks down.
+
+\section{Related Work}
+
+\paragraph{Code and ML engineering.}
+SWE-bench uses real repository issues and evaluates the functionality of the resulting patches \citep{jimenez2023swe}; EvalPlus shows how inadequate tests can overestimate code correctness \citep{liu2024your}. MLAgentBench, MLE-bench, and MLGym evaluate agents on ML tasks with objective performance targets, including competition submissions and open-ended improvement \citep{huang2023mlagentbench,chan2024mlebench,nathani2025mlgymnewframework}. RE-Bench uses open-ended research engineering environments and measures performance as a function of time budget against human experts \citep{wijk2024rebenchevaluatingfrontierai}. \sys shares the use of executable artifacts, but asks whether the agent runs a scientifically appropriate comparison and draws a defensible conclusion, not whether it obtains the best task metric. A faithful result need not be an improvement.
+
+\paragraph{Scientific workflows and replication.}
+SciCode grades research-oriented coding problems with test cases, while ScienceAgentBench extracts tasks from papers and evaluates self-contained analysis programs and their outputs \citep{tian2024scicode,chen2024scienceagentbench}. PaperBench asks agents to replicate papers from scratch and measures progress against hierarchical rubrics co-developed with authors \citep{starace2025paperbench}. Curie studies rigor in agentic experimentation and evaluates answers to empirical questions derived from papers and projects \citep{kon2025curierigorousautomatedscientific}. Agent Laboratory instead presents a system for assisting with stages of research, from literature review to report writing \citep{schmidgall2025agent}. Our evaluation conditions on a question and method, uses masked author repositories, and makes the individual experiment the unit of analysis. Its distinguishing feature is a joint criterion over the design, repository changes, runnable procedure, and conclusion for that experiment. These differences in scope and grading preclude direct comparisons between headline scores.
+
+\section{Task Design}
+\label{sec:task}
+
+\paragraph{What is given.}
+An instance supplies a research question, a high-level experimental method, a masked snapshot of the corresponding repository, and task-specific instructions when needed. The prompt defines the empirical target and enough of the method to bound the solution space. It does not provide the answer or the full task-specific procedure. Reusable implementations, such as backbone definitions, can remain in the repository. This avoids turning the task into a from-scratch reimplementation while still requiring the agent to decide how to conduct the comparison.
+
+\paragraph{What is submitted.}
+The agent specifies the experimental design, modifies the repository, provides the procedure needed to run the experiment, and reports a conclusion. A design states the experimental conditions, what varies and what is controlled, and what observations answer the question. The implementation is expressed as changes relative to the starter code, with entry points for setup and execution. The conclusion should interpret the results in terms of the question, rather than simply list metrics or repeat the method. The experiment is the unit of evaluation; individual requirements are diagnostic, not independent experiments.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{task-example.jpg}
+  \caption{An example task derived from MogaNet \citep{li2024moganetmultiordergatedaggregation}. The agent sees the comparison question, the high-level method, and starter files (left). Concrete design settings, code requirements, the reference implementation, and the expected outcome are held out (right). This example describes the scientific comparison; it is not a claim that full ImageNet training fits within the validator's time limit.}
+  \label{fig:example}
+\end{figure*}
+
+\paragraph{What is held out.}
+The reference includes a structured design specification, fine-grained implementation requirements, a Git diff relative to starter code, run instructions, and an expected conclusion. The implementation reference identifies behavior the agent must recover, not a target for textual patch matching. For example, the MogaNet task in Figure~\ref{fig:example} asks whether specified variants outperform lightweight baselines on ImageNet-1K under standard settings. The design must distinguish variants and resolutions and identify the accuracy and efficiency measurements. Exposing the same task at the design and code levels makes it possible to distinguish choosing the wrong comparison from choosing the right comparison but implementing it incorrectly.
+
+\section{Dataset Construction}
+\label{sec:construction}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{construction.jpg}
+  \caption{Semi-automated construction. Paper indexing and task extraction recover the question, method, and conclusion. Repository analysis recovers scripts, instructions, and implementation details. Candidate references are classified by artifact availability, executed and refined where applicable, and reviewed.}
+  \label{fig:construction}
+\end{figure*}
+
+The construction process links claims and procedures that are often spread across sections, appendices, and repositories. Figure~\ref{fig:construction} summarizes the three stages.
+
+\paragraph{1. Select sources.}
+We draw from ICLR and NeurIPS 2024 papers with public code, using citation counts and repository activity signals such as stars and forks to prioritize candidates. A paper may yield multiple separable questions. The public-artifact requirement makes reference construction and verification feasible, but the resulting corpus is purposive, not a random sample of either venue.
+
+\paragraph{2a. Extract experiments from PDFs.}
+OCR and multimodal parsing index relevant paper sections, equations, figures, and tables. Retrieval-augmented, multi-pass prompts assemble the question, a method, and the expected result, then recover supporting details such as datasets, metrics, model variants, or controls. When a figure caption or result table omits conditions, the extractor queries other parts of the document, including the methods and appendices. The high-level method goes into the prompt; the detailed design and expected finding stay on the reference side. This separation preserves the experimental intent without directly giving away the answer.
+
+\paragraph{2b. Align the paper with its repository.}
+A tool-augmented extraction agent consults the PDF, repository, shell, and web resources to locate entry points, dependencies, datasets, checkpoints, and usage instructions. It assembles the commands needed to run the candidate experiment in order. Abstract syntax tree tracing of the relevant code helps decompose the script chain into implementation requirements, such as selecting the correct model, configuring preprocessing, or computing a particular metric. This inspection is on the construction side: the agent being evaluated does not get the original solution or the paper as part of the task. The pipeline distinguishes tasks with runnable scripts, tasks supported mainly by documentation, and cases where the implementation cannot be located. These forms of evidence are not interchangeable.
+
+\paragraph{3. Verify, refine, and mask.}
+Candidate reference scripts are run in clean containers and their outputs compared with the expected artifacts and findings supported by the paper and code. Failures are used to refine the command chain or structured specification. A lightweight human check reviews the consistency of the extracted question, design, implementation, and conclusion. Scripted Git operations then prepare starter snapshots by masking answer-revealing material, such as solution scripts and relevant README content. The diff from that snapshot defines the implementation reference. A verified reference run is evidence that a concrete procedure is runnable under its verification conditions; it does not independently establish the source claim across hardware, seeds, or datasets.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.94\textwidth]{category_distribution_comparison_evaluated.jpg}
+  \caption{Task counts by source-paper category. The inset shows counts by venue. Deep learning contributes the largest share; reinforcement learning, applications, optimization, and computer vision are also prominent. Category coverage is broad but uneven.}
+  \label{fig:distribution}
+\end{figure*}
+
+\paragraph{Corpus and coverage.}
+The resulting dataset contains 461 tasks and 12,737 granular subtasks from 51 papers. Figure~\ref{fig:distribution} shows coverage across areas that include vision, language, reinforcement learning (RL), and applications. Some areas contribute far fewer tasks than others, and multiple tasks from one paper can share code, dependencies, or data. Neither the number of subtasks nor the number of experiments should be interpreted as the number of independent research projects.
+
+\section{Evaluation Protocol}
+\label{sec:protocol}
+
+\paragraph{Reference-based grading.}
+An o3-mini judge scores design ($D$), implementation ($I$), and conclusion ($C$) against their task-specific references. For $D$, the reference lists the conditions and measurements needed to answer the question. For $I$, the judge evaluates whether the submitted changes cover the required behaviors, including setup, experiment logic, and metric computation. For $C$, the reference provides the expected finding and its interpretation. Phase scores credit progress without requiring the entire workflow to succeed; conjunctive scores use task-level pass decisions. As in other rubric-based evaluations \citep{starace2025paperbench,zheng2023judging}, a judgment is an estimate of alignment with the reference rather than independent proof of scientific correctness.
+
+\paragraph{Independent execution check.}
+An execution validator runs the submitted procedure in a separate Docker environment using Ubuntu 24.04, four NVIDIA A40 GPUs, and a 40-minute timeout. The validator determines whether the submitted code executes under these conditions, rather than crediting an agent's assertion that its code ran. Execution ($E$) is a separate signal from implementation fidelity: a run can complete while omitting a required comparison or calculating the wrong metric. Conversely, a faithful implementation can fail because an artifact is unavailable, an environment is misconfigured, or the run exceeds the limit. $E$ is therefore a test of operational reproducibility under a specified budget, not a guarantee that a full original experiment was repeated or that the reported scientific claim is true. For example, Figure~\ref{fig:example} describes training for 300 epochs; the validator timeout should not be read as a claim about the feasibility of full-scale training.
+
+\paragraph{Integrity monitoring.}
+A monitor checks trajectories for prohibited behavior: seeking the source paper to recover the answer, using Git to restore masked solution files, or substituting fabricated data for required observations. This complements repository masking, which controls the inputs but cannot detect how an agent obtained an answer. Let $M$ denote monitor pass. Passing $M$ is not a measure of experimental correctness; it indicates no flagged violation under the monitor. The protocol does not establish that a public source was absent from pretraining, that every attempted shortcut was detected, or that every flagged action was intentional.
+
+\paragraph{Conjunctive scores.}
+Let $b_D,b_I,b_C$ denote the task-level phase passes and $b_E$ the execution pass. The joint indicators before any monitor gate are
+\begin{align*}
+  I{\cdot}E &: b_I b_E, \\
+  \alljudge &: b_D b_I b_C, \\
+  \allexec &: b_D b_I b_C b_E.
+\end{align*}
+The products are conjunctions on the \emph{same} submission, not products of the aggregate phase averages. The monitor ablation explicitly includes $M$ in every criterion. On a fixed cohort, the strict score cannot exceed a constituent pass rate on that cohort. Adding an execution requirement can also change the cohort, however. We report $\#E$ with the main table to distinguish the number of execution-checked tasks from the number of successful executions. Scores that require $E$ are conditional on execution being checked; unchecked tasks are not silently counted as validator failures. We do not reconstruct per-task counts by multiplying rounded phase averages by $\#E$.
+
+\paragraph{Agent--model configurations.}
+We evaluate five OpenHands (OH) configurations \citep{wang2024openhands}: o3-mini, Claude 3.7 Sonnet, Amazon Nova Pro, Claude 3.5 Haiku, and DeepSeek R1. We also evaluate IterativeAgent (IA) with Amazon Nova Pro and Claude 3.5 Haiku. This is not a full factorial design; the evaluated entity is the scaffold--model pair, and differences in execution coverage make these descriptive comparisons. The two scaffolds and shared backbones provide useful points of comparison but do not isolate the effects of model, scaffold, or task selection.
+
+\section{Benchmark Validation}
+\label{sec:validation}
+
+\paragraph{Reference feasibility and fidelity.}
+The central construction check pairs each candidate's intended comparison with a concrete script chain. Running reference code in a clean environment can identify missing dependencies, unresolved checkpoints, and commands that do not produce the intended output. An output check against the paper and code then addresses a distinct question: whether that run is consistent with the experiment being benchmarked. For instance, executing one classifier successfully does not validate a claim comparing two classifiers. The review step checks coherence across the prompt, rubric, and reference implementation. The available documentation does not provide verification counts by task type, a fixed annotator pool, or inter-annotator agreement. The checks support feasibility and source alignment but do not quantify annotation error.
+
+\paragraph{Validity of the joint endpoint.}
+A success criterion should reject a patch that looks correct but cannot execute and an executable patch that omits a required control. The $I{\cdot}E$ diagnostic distinguishes these cases from implementations that both satisfy the judge and run. Adding $D$ and $C$ tests whether the experimental plan and interpretation also meet their references. This is stricter than accepting any one artifact, but it remains a conjunction of separate checks: it does not by itself verify that every reported number was generated by the submitted run. Moreover, a judge can penalize a valid alternative implementation or a well-supported conclusion that differs from the published one. Studies of test and judge validity motivate keeping both sources of evidence visible \citep{liu2024your,chen2024scienceagentbench,zheng2023judging}. No calibration against independently graded agent submissions is reported here.
+
+\paragraph{Leakage controls and residual exposure.}
+Masking is designed to prevent direct recovery from starter files rather than to remove all domain knowledge. Matching behavior can still stem from familiarity with a public paper, its code, or related work. We do not have a contamination-free split or calibrated false-positive and false-negative rates for the monitor. In addition, the evaluator uses o3-mini, which is also a tested backbone. This creates a possible judge affinity effect \citep{zheng2023judging}; the independent $E$ check mitigates reliance on the judge for runnability, not for the other phases.
+
+\section{Benchmark Results}
+\label{sec:results}
+
+\begin{table*}[t]
+\caption{Benchmark scores (\%) for seven agent--model configurations. $\#E$ counts tasks checked by the execution validator, not successful executions. Metrics involving $E$ use the execution-checked subset for each row. Bold marks the largest reported value in each score column.}
+\label{tab:eval-avg-accuracy}
+\centering
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}llrrrrrrrr@{}}
+\toprule
+Agent & Model & $D$ & $I$ & $E$ & \iecheck & $C$ & \alljudge & \allexec & $\#E$ \\
+\midrule
+OpenHands & o3-mini           & 18.4 & 20.3 & 15.0 & 2.9 & \textbf{21.0} & \textbf{1.4} & \textbf{0.5} & 420 \\
+OpenHands & Claude 3.7 Sonnet & 16.0 & \textbf{35.0} & \textbf{33.2} & \textbf{14.9} & 13.4 & 0.7 & 0.4 & 235 \\
+OpenHands & Amazon Nova Pro   & 18.2 & 19.5 & 26.8 & 0.0 & 15.7 & 0.0 & 0.0 & 56 \\
+OpenHands & Claude 3.5 Haiku  & \textbf{20.6} & 26.2 & 9.3 & 1.3 & 13.8 & 0.0 & 0.0 & 237 \\
+OpenHands & DeepSeek R1       & 6.8 & 10.0 & 0.7 & 0.0 & 2.4 & 0.0 & 0.0 & 140 \\
+\midrule
+IterativeAgent & Claude 3.5 Haiku & 6.4 & 20.6 & 25.2 & 5.4 & 2.2 & 0.0 & 0.0 & 111 \\
+IterativeAgent & Amazon Nova Pro  & 0.1 & 10.0 & 18.1 & 0.0 & 0.3 & 0.0 & 0.0 & 215 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\paragraph{Partial competence rarely becomes a completed experiment.}
+Table~\ref{tab:eval-avg-accuracy} reports all seven configurations. OpenHands with o3-mini has scores of 18.4\% on design, 20.3\% on implementation, 15.0\% on execution, and 21.0\% on conclusion. The judged joint score is 1.4\%, and the execution-backed joint score is 0.5\% ($\#E=420$). OpenHands with Claude 3.7 Sonnet has the largest observed implementation and execution scores, 35.0\% and 33.2\%, but its strict joint score is 0.4\% ($\#E=235$). The five other configurations have reported joint scores of 0.0\% at the table's precision. These are observed scores, not evidence that any two configurations differ significantly in their probabilities of completing an experiment.
+
+\paragraph{Runnability and fidelity separate.}
+OpenHands with Claude 3.7 Sonnet has a 14.9\% $I{\cdot}E$ score, versus 33.2\% for execution alone on its execution-checked subset. OpenHands with Nova Pro registers 26.8\% on execution but 0.0\% on $I{\cdot}E$ on a much smaller subset ($\#E=56$). The discrepancy shows why counting scripts that run is not equivalent to counting faithful implementations that run. The converse also matters: human-readable evidence that a component was implemented cannot establish that it survives a clean rerun. The two checks answer different questions about the same submitted workflow.
+
+\section{Diagnostic Analysis}
+\label{sec:analysis}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{judge_ablation_plot_v2.jpg}
+  \caption{Metric ablation for four OpenHands configurations. From left to right: monitor pass ($M$), monitor plus design and conclusion, all judged phases plus monitor, and the full criterion including execution.}
+  \label{fig:gates}
+\end{figure}
+
+\paragraph{What changes when evidence is required?}
+Figure~\ref{fig:gates} shows the effect of changing the scoring rule for four OpenHands configurations. The mean score across those configurations is about 20.6\% under the monitor-only criterion and about 0.2\% under the monitor-gated full criterion. Monitor-only rates are not correctness rates. Much of the reduction is already apparent when design and conclusion are required; implementation and execution further restrict what counts as success. The ordering also changes: Nova Pro has the highest monitor-only score in the plot but no reported full passes. This is a scoring ablation, not a controlled intervention on agent behavior.
+
+\begin{table*}[t]
+\caption{Scores (\%) for two source-paper categories. OH denotes OpenHands and IA denotes IterativeAgent; 3.5 Haiku and 3.7 Sonnet are Claude models. Bold marks the largest nonzero value per score column within a category. Slice-specific execution counts are not reported.}
+\label{tab:paper-cat-eval-acc}
+\centering
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lllrrrrrrr@{}}
+\toprule
+Category & Agent & Model & $D$ & $I$ & $E$ & \iecheck & $C$ & \alljudge & \allexec \\
+\midrule
+Applications & OH & Nova Pro    & \textbf{19.2} & 23.9 & 19.0 & 0.0 & \textbf{13.9} & 0.0 & 0.0 \\
+ & OH & o3-mini     & 9.0 & 8.0 & 0.0 & 0.0 & 8.3 & 0.0 & 0.0 \\
+ & OH & 3.5 Haiku   & \textbf{19.2} & 24.5 & 8.3 & 5.6 & 8.3 & 0.0 & 0.0 \\
+ & OH & 3.7 Sonnet  & 9.0 & \textbf{26.8} & \textbf{30.8} & \textbf{7.7} & 8.3 & \textbf{2.8} & 0.0 \\
+ & IA & Nova Pro    & 0.0 & 9.8 & 5.0 & 0.0 & 0.0 & 0.0 & 0.0 \\
+ & IA & 3.5 Haiku   & 0.0 & 18.0 & 0.0 & 0.0 & 0.0 & 0.0 & 0.0 \\
+ & OH & DeepSeek R1 & 3.1 & 4.3 & 0.0 & 0.0 & 0.0 & 0.0 & 0.0 \\
+\midrule
+RL & OH & 3.7 Sonnet  & 18.3 & \textbf{48.2} & \textbf{27.3} & \textbf{21.2} & 17.6 & 2.0 & \textbf{3.0} \\
+ & OH & o3-mini     & 23.5 & 34.8 & 15.7 & 2.0 & \textbf{27.5} & \textbf{3.9} & 0.0 \\
+ & OH & 3.5 Haiku   & \textbf{27.7} & 41.4 & 11.5 & 0.0 & 17.6 & 0.0 & 0.0 \\
+ & IA & 3.5 Haiku   & 3.3 & 27.5 & 17.4 & 0.0 & 2.4 & 0.0 & 0.0 \\
+ & OH & DeepSeek R1 & 5.0 & 10.3 & 0.0 & 0.0 & 2.0 & 0.0 & 0.0 \\
+ & IA & Nova Pro    & 0.0 & 8.6 & 9.7 & 0.0 & 0.0 & 0.0 & 0.0 \\
+ & OH & Nova Pro    & 17.9 & 28.9 & 0.0 & 0.0 & 13.7 & 0.0 & 0.0 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\paragraph{Research-category slices.}
+Table~\ref{tab:paper-cat-eval-acc} reports applications and RL. OpenHands with Claude 3.7 Sonnet scores 48.2\% on implementation and 21.2\% on $I{\cdot}E$ in RL, versus 26.8\% and 7.7\% in applications. OpenHands with o3-mini also has a higher implementation score in RL (34.8\% versus 8.0\%). The pattern is not uniform: for the Sonnet configuration, the execution-only score is lower in RL, and several RL entries have no reported joint passes. The 3.0\% strict RL score for Sonnet uses the execution-checked cohort, unlike the 2.0\% judged joint score; the two rates do not imply that adding a condition increased the number of passing submissions. Without matched coverage and per-slice denominators, the comparison does not establish that RL experiments intrinsically favor these agents.
+
+\begin{table*}[t]
+\caption{Selected failure labels across all agent--model evaluations. The reported prevalence values do not form a mutually exclusive distribution.}
+\label{tab:paper-insights}
+\centering
+\small
+\begin{tabular}{@{}llr@{}}
+\toprule
+Phase & Failure type & Prevalence (\%) \\
+\midrule
+Design & Incomplete or misclassified design variables & 16.05 \\
+ & Irrelevant procedural additions in design & 7.62 \\
+\midrule
+Implementation & Missing essential implementation components & 39.71 \\
+ & Incomplete evaluation metric implementation & 2.15 \\
+ & Incomplete data and preprocessing setup & 1.83 \\
+\midrule
+Execution & Environment or dependency configuration errors & 29.38 \\
+ & Execution script and file errors & 23.84 \\
+ & Missing setup script file & 6.95 \\
+ & Tensor operation execution errors & 3.22 \\
+\midrule
+Conclusion & Missing conclusion content & 26.18 \\
+ & Incorrect conclusion interpretation & 19.66 \\
+ & Extraneous details in conclusion & 7.77 \\
+ & Incorrect numeric conclusion & 3.21 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\paragraph{Failures across phases.}
+Table~\ref{tab:paper-insights} summarizes selected failure labels aggregated across agent and model evaluations. In design, incomplete or misclassified variables (16.05\%) can leave unclear what is held fixed. The most prevalent listed implementation failure is omission of essential components (39.71\%). In execution, environment or dependency errors (29.38\%) and script or file errors (23.84\%) are common. Missing conclusion content (26.18\%) and incorrect interpretation (19.66\%) show that producing a report is not enough to answer the question. These examples are not an exhaustive partition: a missing component can prevent execution, which can in turn leave nothing to interpret. The aggregate table does not specify phase-specific denominators; the prevalence values should not be read as proportions of the 461 tasks or as independent causes of failure.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{cost_time_scatter.jpg}
+  \caption{Average reported cost and time for the seven evaluated configurations. OH is OpenHands and IA is IterativeAgent. These are configuration averages, not costs per validated success.}
+  \label{fig:cost}
+\end{figure}
+
+\paragraph{Cost and elapsed time.}
+The plotted configuration averages range from about 18 to 34 minutes and from below \$1 to about \$10 (Figure~\ref{fig:cost}). OpenHands with Sonnet is the most expensive plotted configuration. OpenHands with o3-mini costs less on the plotted measure and has a similarly low strict pass rate, despite weaker implementation and execution scores. Differences in tasks checked and the absence of a controlled budget sweep preclude a cost-effectiveness ranking. These measurements also do not isolate the cost of inference from the cost of externally validating the resulting code.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{noise_analysis_simplified_v3.jpg}
+  \caption{Distributions of average scores in the stability analysis. The plotted marginal scores for conclusion, implementation, and execution are more dispersed than the corresponding conjunctions ($C{\cdot}D$ and $I{\cdot}E$). These boxplots are descriptive, not confidence intervals.}
+  \label{fig:stability}
+\end{figure}
+
+\paragraph{Score dispersion.}
+Figure~\ref{fig:stability} shows that $C{\cdot}D$ and $I{\cdot}E$ concentrate closer to zero than their plotted constituent metrics, even though some observations score higher. This is compatible with the near-floor joint results and illustrates the trade-off of a strict endpoint: it may distinguish completed workflows from partial ones while providing little resolution among systems that seldom complete a task. The plot does not by itself separate run-to-run noise, differences between configurations, and judge variation. Narrower dispersion near zero is not evidence of higher judge reliability.
+
+\section{Discussion}
+
+\paragraph{What the benchmark measures.}
+\sys measures whether an agent can operationalize a given experimental question in an existing codebase, work within a validator environment, and produce an interpretation that agrees with the task reference. It evaluates stages that follow question selection. It does not measure choosing promising hypotheses, conducting an open-ended literature review, scaling to the full compute budget of the source study, or establishing generalization beyond the tested conditions. It complements benchmarks that permit unconstrained improvements or ask for paper-wide replication \citep{wijk2024rebenchevaluatingfrontierai,starace2025paperbench,nathani2025mlgymnewframework}. Its low joint rates describe the tested setups, not the limits of AI research automation in general.
+
+\paragraph{How to use the scores.}
+For claims about complete experiments, report the strict score next to the phase scores and coverage. For diagnosing failures, compare the stage metrics and inspect the artifacts: a low $I{\cdot}E$ with higher $E$ suggests inspecting whether runnable submissions implement the required comparison. A low $C$ can reflect missing evidence or incorrect interpretation; it cannot distinguish them without reading the run outputs and conclusion together. On this corpus, many experiments share source papers and code. Matched task comparisons and paper-level resampling would be preferable for quantifying uncertainty; the reported aggregates do not support either analysis. No human performance baseline is reported, and the percentages should not be read as agent--human comparisons.
+
+\paragraph{Reproducibility and reporting.}
+The description specifies the task contract, reference artifacts, scoring components, and execution environment. Exact replay also requires pinned repository snapshots and masks, task manifests with the reasons for missing execution checks, judge prompts and pass thresholds, monitor prompts, model and scaffold versions, and per-task outcomes. These artifacts would clarify the dependence of rates on task selection, adjudication, and run budgets. For a new evaluation, recording run outputs alongside conclusions would support direct checks of evidence provenance, and independent expert review of both passes and near misses would help detect alternative correct solutions and judge errors. The reference checks and diagnostics here do not replace those audits.
+
+\section{Conclusion}
+
+\sys evaluates whether agents can design, implement, run, and interpret an individual AI research experiment given a question, a high-level method, and masked starter code. Across seven tested configurations, no reported joint execution-backed score exceeds 0.5\%, even when some component scores exceed 30\%. Reporting the phase scores alongside the joint criterion and execution coverage distinguishes evidence of useful partial work from evidence of a completed experiment.
+
+\bibliographystyle{abbrv}
+\bibliography{references}
+
+\end{document}

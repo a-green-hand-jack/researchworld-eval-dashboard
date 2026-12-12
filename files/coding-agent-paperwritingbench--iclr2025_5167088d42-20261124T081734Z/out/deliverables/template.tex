@@ -1,0 +1,510 @@
+\documentclass{article} % For LaTeX2e
+\usepackage{iclr2025_conference,times}
+
+% Optional math commands from https://github.com/goodfeli/dlbook_notation.
+\input{math_commands.tex}
+
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{graphicx}
+\usepackage{booktabs}
+
+%%%%%%%%% TITLE - PLEASE UPDATE TITLE HERE
+\title{Needle Threading: Can LLMs Follow Threads through Near-Million-Scale Haystacks?}
+
+\author{Ambitious AI Researcher\\
+AI Research Institute\\
+123 AI Avenue, ML City\\
+\texttt{researcher@institute.ai}
+}
+
+\newcommand{\fix}{\marginpar{FIX}}
+\newcommand{\new}{\marginpar{NEW}}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+%%%%%%%%% ABSTRACT %%%%%%%%%
+The context windows of frontier language models now span hundreds of thousands to millions of tokens, but how much of that window can actually be reasoned over is poorly understood, and single-fact ``needle in a haystack'' tests are close to saturated for the strongest models. We introduce a suite of abstract, synthetic long-context tasks built from haystacks of serialized key--value pairs with random UUIDs, which removes any reliance on pretrained knowledge. Besides single, multiple and conditional retrieval, the suite contains \emph{threading} tasks, in which the value of one pair is the key of the next, so that a chain must be followed through the context, and \emph{multi-threading} tasks, in which several chains are followed at once. We evaluate 17 LLMs on haystacks from 1.2k to 630k tokens (counted with a single tokenizer) and report an ``effective context length'' read from performance contours over context length and task complexity. For most models the effective context length is far below the advertised limit. Threading is much harder than retrieval: at 128k tokens GPT-4o scores 100\% on Single Needle but 7.2\% on Threading, and for a 5-step thread only GPT-4o and Claude 3.5 Sonnet have a non-zero effective context length (7k and 4k characters, about 3\% and 1\% of their advertised limits). Almost all models follow forward-travelling threads much better than backward ones (Claude 3.5 Sonnet is the exception), and models showed no marked loss in accuracy when tracking 5 threads instead of 2 in the abstract setting; Claude 3.5 Sonnet kept its accuracy up to 25 threads. A natural-language variant built from historical text shows the same difficulty with threads, and multi-threading is far harder there. We also find that tokenizers count the same text very differently (about 50 tokens per UUID pair for GPT-4o versus 75 for Gemini 1.5), so context lengths should be compared in a common unit.
+%%%%%%%%% ABSTRACT %%%%%%%%%
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+%%%%%%%%% INTRODUCTION %%%%%%%%%
+Context windows of large language models (LLMs) have grown by orders of magnitude in a short time. Several frontier models can ingest inputs that are longer than most classic books (Figure~\ref{fig:books}), and the Gemini 1.5 family was introduced with windows of up to millions of tokens \citep{geminiteam2024gemini15}. Our scientific understanding of how well models use this capacity has not kept pace. The most widely used probe, the needle-in-a-haystack test \citep{kamradt2023needle}, asks a model to retrieve one planted fact from distractor text. It has been criticised as indicative of only a superficial form of long-context understanding \citep{hsieh2024ruler}, and strong models score near-perfectly on it, which hides differences between models and does not test whether information distributed over the context can be \emph{manipulated}. The result is a gap between the \emph{claimed} context length (what fits in memory) and the \emph{effective} context length (what can be reliably used).
+
+We argue that long-context ability should be probed with tasks in which finding one piece of information is a prerequisite for finding the next. Our benchmark constructs such \emph{threads}: given a start key, the value of its pair is the key of the next pair, and so on, scattered over a haystack of random UUID key--value pairs. A model that can fetch an isolated fact but cannot compose retrievals will fail on this task even when it passes a standard needle test. We further embed several independent threads in one haystack to ask whether a model can keep distinct reasoning paths apart (``thread safety''), and we add multi-needle and conditional-retrieval tasks that force a model to scan the whole context. Because the data are random UUIDs, the tasks isolate in-context processing from pretrained knowledge and natural-language heuristics.
+
+We evaluate 17 LLMs across haystacks of 12 sizes between 1.2k and 630k tokens, and summarise each model by an effective context length, i.e.\ the frontier in the (context length, task complexity) plane beyond which accuracy falls below a reliability threshold. Our contributions are:
+\begin{itemize}
+\item \textbf{A threading-based stress test.} Single Needle, Multiple Needles, Conditional Needles, Threading and Multi-threading tasks (plus a Branched Threading variant and a natural-language variant) over synthetic key--value haystacks, with controllable length, thread length, thread direction and number of threads (Section~\ref{sec:method}).
+\item \textbf{An effective context length metric.} Performance contours over context length and task complexity, with lengths measured in characters so that they are comparable across tokenizers (Section~\ref{sec:method}). We also document large differences in how tokenizers count the same text.
+\item \textbf{A broad evaluation.} Results for 17 LLMs (Section~\ref{sec:experiments}) show that (i) most models have an effective context length well below their advertised limit even for retrieval, (ii) threading collapses accuracy much earlier than retrieval does, (iii) threads are followed much better forward than backward by almost all models, and (iv) in the abstract setting the models tested did not show marked degradation when following 2 versus 5 simultaneous threads.
+\end{itemize}
+%%%%%%%%% INTRODUCTION %%%%%%%%%
+
+\begin{figure}[t]
+\begin{center}
+\includegraphics[width=0.46\linewidth]{figures/figure_1.png}
+\end{center}
+\caption{Context lengths of LLMs compared with classic books (lengths in LLaMA 3.1 tokens as drawn; books from Project Gutenberg \citep{gutenberg2024}). Most books contain fewer tokens than the windows of frontier models; Moby-Dick fits into the Gemini 1.5 Pro window almost five times.}
+\label{fig:books}
+\end{figure}
+
+\section{Related Work}
+\label{sec:related_work}
+%%%%%%%%% RELATED WORK %%%%%%%%%
+\paragraph{Long-context models.} The Transformer's self-attention \citep{vaswani2017attention} scales quadratically with sequence length, which motivated a line of efficient attention variants \citep{beltagy2020longformer,tay2022efficient} and benchmarks for them such as Long Range Arena \citep{tay2021long}, as well as state-space alternatives such as Mamba \citep{gu2023mamba}. Current frontier models extend the window to hundreds of thousands or millions of tokens. Among the models we test, Gemini 1.5 is reported to recall and reason over fine-grained information from millions of tokens \citep{geminiteam2024gemini15}, Jamba-1.5 is a hybrid Transformer-Mamba mixture-of-experts model \citep{jambateam2024jamba15}, LLaMA 3.1 is a dense Transformer family with a context window of up to 128K tokens \citep{dubey2024llama3}, and the Reka \citep{rekateam2024reka}, GPT \citep{openai2023gpt4,openai2024gpt4o} and Claude \citep{anthropic2024claude3} families are also covered. Related work studies how to make better use of long input, e.g.\ through added supervision \citep{an2024make}, positional encodings \citep{zhang2024found} or retrieval augmentation \citep{xu2024retrieval}. We do not propose a method for extending context; we measure how existing models use it.
+
+\paragraph{Retrieval-style evaluation.} The needle-in-a-haystack test \citep{kamradt2023needle} plants a fact in distractor text. \citet{liu2024lost} evaluated multi-document question answering and key--value retrieval and found that performance can degrade significantly when the position of relevant information changes. Our Single Needle task uses the same kind of synthetic key--value data and, consistent with their finding, we observe weaker retrieval towards the middle of long contexts (Section~\ref{sec:retrieval}). \citet{hsieh2024ruler} argue that the simple retrieval test only shows a superficial form of understanding and introduce RULER, a synthetic benchmark with configurable sequence length and task complexity. Our work shares the synthetic, configurable design philosophy, but builds its harder tasks around linked retrievals (threads) and concurrent threads, adds a conditional aggregation task that requires scanning the full context, and defines effective context length through contours over two axes. We did not run RULER, so we make no head-to-head comparison. Needle-style tests have also been extended to multimodal inputs \citep{wang2024mmniah}, and the effect of input length alone on reasoning has been isolated by padding the same question with extra text \citep{levy2024same}.
+
+\paragraph{Long-context reasoning and understanding benchmarks.} A large family of benchmarks uses naturalistic documents and tasks: LongBench \citep{bai2024longbench}, L-Eval \citep{an2024leval}, $\infty$Bench \citep{zhang2024infbench}, LooGLE \citep{li2024loogle}, Ada-LEval \citep{wang2024adaleval}, XL$^2$Bench \citep{ni2024xl2bench}, DetectiveQA \citep{xu2024detectiveqa}, NoCha (claims about recently published fiction books; \citealp{karpinska2024nocha}), Summary of a Haystack \citep{laban2024summhay} and LOFT \citep{lee2024loft}, which asks whether long-context models can subsume retrieval, RAG and SQL. Natural documents are valuable but conflate context processing with pretrained knowledge, and their lengths and difficulty are hard to control. BABILong \citep{kuratov2024babilong} plants reasoning tasks, including fact chaining, in long distractor documents, and Michelangelo \citep{vodrahalli2024michelangelo} proposes synthetic, unleaked long-context evaluations that go beyond retrieving a single fact. Our threading tasks are close in spirit to fact chaining and multi-hop question answering \citep{yang2018hotpotqa}, but use abstract random keys, so success cannot come from semantic cues, and we vary the \emph{direction} of the chain and the number of concurrent chains, which to our knowledge the benchmarks above do not isolate; we have not verified this against every one of them.
+
+\paragraph{Mechanistic context.} Induction heads, which implement a match-and-copy pattern of the form [A][B]\dots[A]$\rightarrow$[B], have been proposed as a mechanism behind much in-context learning \citep{olsson2022context}, and attention sinks have been observed in the initial tokens \citep{xiao2024efficient}. Following a thread requires repeating such a lookup with each result becoming the next query, and chain-of-thought prompting \citep{wei2022chain} is a way of making such intermediate results explicit. Our experiments are purely behavioural: we make no claims about which internal mechanisms are involved, and we do not test chain-of-thought prompting. \emph{The gap we address} is the lack of a controllable, knowledge-free test of multi-step and concurrent in-context lookup whose difficulty is not saturated by single-fact retrieval.
+%%%%%%%%% RELATED WORK %%%%%%%%%
+
+\section{Method: Benchmark Construction}
+\label{sec:method}
+%%%%%%%%% METHOD %%%%%%%%%
+\subsection{Haystacks}
+A haystack is a set of $N$ key--value pairs $\{(k_i, v_i)\}_{i=1}^{N}$ serialized as a string-formatted JSON object. Keys and values are random UUIDs, i.e.\ unique 32-character (128-bit) strings, so a model can only solve a task by in-context retrieval and cannot use pretrained knowledge or natural-language heuristics. The number of pairs $N$ determines the haystack size. We build haystacks of 12 sizes from 1.2k to 630k tokens (1.2k, 2.5k, 5k, 10k, 20k, 32k, 64k, 128k, 180k, 250k, 500k and 630k). Every context length in this paper is measured with the LLaMA 3.1 tokenizer, which gives a single model-agnostic unit. This matters because token counts differ between model tokenizers (Figure~\ref{fig:tokenization}): a UUID pair takes about 50 tokens for GPT-4o but about 75 for Gemini 1.5, so the stated 1M-token limit of Gemini 1.5 Flash is equivalent to roughly 700k GPT-4o tokens. For the effective context length below we additionally use character counts.
+
+\begin{figure}[t]
+\begin{center}
+\includegraphics[width=0.42\linewidth]{figures/figure_3.png}
+\end{center}
+\caption{Tokenization: the number of tokens produced for the same UUID haystack by different tokenizers (Gemini 1.5, Jamba 1.5, Claude 3/3.5, LLaMA 3.1, GPT-4o and Reka-Flash). The Gemini 1.5 tokenizer yields substantially more tokens for the same characters (an annotated gap of about 300k tokens is visible in the plot).}
+\label{fig:tokenization}
+\end{figure}
+
+\subsection{Tasks}
+All tasks are zero-shot questions about a haystack; Figure~\ref{fig:schematics} gives schematics.
+
+\begin{figure}[t]
+\begin{center}
+\includegraphics[width=0.62\linewidth]{figures/figure_2.png}
+\end{center}
+\caption{Schematics of the long-context key--value retrieval tasks: Single Needle, Multiple Needles (random or clustered), Conditional Needles (random or clustered), Threading (forward, backward or random), Multi-threading and Branched Threading. Circles are keys and squares are values.}
+\label{fig:schematics}
+\end{figure}
+
+\paragraph{Single Needle.} The model must return $v_i$ for a given key $k_i$ placed at a fixed relative depth in the haystack; we use depths in 10\% increments.
+
+\paragraph{Multiple Needles.} The model must return the values for a set of $n$ keys (we vary $n$ from 2 to 25). Needles are either placed at random positions or \emph{clustered}, i.e.\ adjacent in the haystack.
+
+\paragraph{Conditional Needles.} The model must return the values of all keys that satisfy a criterion, namely that the key contains a given special character (such as \texttt{*} or \texttt{\&}; \texttt{.} is also tested). This forces an exhaustive scan since the model cannot stop after one match. The matching pairs are again placed randomly or clustered, and the number of matching pairs is varied.
+
+\paragraph{Threading.} Given a start key, the model follows a chain in which the value of each pair is the key of the next: $v_1 = k_2$, $v_2 = k_3$, and so on, and returns the final value. The \emph{thread length} is the number of pairs in the chain (up to 25 in our experiments). The \emph{direction} controls the positions of the chain's pairs: in a \emph{forward} thread each subsequent pair appears later in the text, in a \emph{backward} thread earlier, and in a \emph{random} thread the positions are unconstrained.
+
+\paragraph{Multi-threading.} Several independent threads (2 to 5 in the main sweeps, and up to 25 in a dedicated experiment) are embedded in one haystack, and the model must return the final value of every thread. This tests whether distinct reasoning paths are kept apart without cross-contamination.
+
+\paragraph{Branched Threading.} A variation in which keys branch into several paths and the goal is to follow the longest thread (Figure~\ref{fig:schematics} shows branching factors 2 and 3).
+
+\paragraph{Natural-language variant.} To test whether conclusions depend on the abstract format, we replace the UUID pairs with sentences from \emph{The History of the Decline and Fall of the Roman Empire} \citep{gibbon1776decline}. Fictional Roman events generated by o1-preview \citep{openai2024o1} are inserted to form threads of linked sentences, which are then followed with the same procedure.
+
+\subsection{Metrics and effective context length}
+\label{sec:metric}
+Accuracy is exact match with the expected answer. For tasks that require $k$ values, only the first $k$ answers given by the model are evaluated. For Multi-threading, the reported quantity is the fraction of threads whose final value is retrieved. Let $a(\ell, c)$ denote mean accuracy at context length $\ell$ and task complexity $c$, where $c$ is the needle depth for Single Needle, the number of needles for Multiple and Conditional Needles, and the thread length for Threading and Multi-threading. We plot $a$ as a contour map over $(\ell, c)$ and define the \emph{effective context length} at complexity $c$ as the context length at which the contour of $a$ falls below a reliability threshold $\tau$; we measure $\ell$ in characters. The values we report are read from the \emph{raw} (unsmoothed) contours; the contours drawn in Figure~\ref{fig:contours} are smoothed with a Gaussian filter ($\sigma = 1.5$) for visual clarity only. In Table~\ref{tab:effective} we report one such value per task, at a fixed complexity: 10 needles for Multiple and Conditional Needles and 5 steps for Threading and Multi-threading (for Single Needle, the single value in the table). \emph{The numerical value of $\tau$ is not recorded in our experimental logs, so we do not state one; we therefore use the effective context lengths to compare models and tasks with one another rather than as absolute thresholds.} A value of 0 means that the threshold was not met at the shortest tested haystack, i.e.\ the effective length is below the range we tested.
+%%%%%%%%% METHOD %%%%%%%%%
+
+\section{Experiments}
+\label{sec:experiments}
+%%%%%%%%% EXPERIMENTS %%%%%%%%%
+\subsection{Experimental setup}
+\label{sec:setup}
+\paragraph{Models.} We evaluate 17 LLMs in seven groups: Gemini 1.5 Pro, Gemini 1.5 Flash and Gemini 1.0 Pro \citep{geminiteam2024gemini15,geminiteam2023gemini}; Claude 3.5 Sonnet, Claude 3 Sonnet and Claude 3 Haiku \citep{anthropic2024claude3}; GPT-4o and GPT-4o mini \citep{openai2024gpt4o}; Jamba 1.5 Large and Jamba 1.5 Mini, hybrid Transformer-Mamba models \citep{jambateam2024jamba15}; Reka Core and Reka Flash \citep{rekateam2024reka}; LLaMA 3.1 8b, 70b and 405b \citep{dubey2024llama3}; and Mistral Large and Mistral Nemo. Mistral Large and Mistral Nemo were only run on Single Needle, Threading and Multi-threading up to 20k tokens, so they are absent from the overall averages and from Table~\ref{tab:effective}. Models were queried only up to their supported context length; blank entries (``--'') in the tables correspond to lengths that were not run, and for some of the largest models (e.g.\ Gemini 1.5 Pro, Claude 3.5 Sonnet) the number of repeats at the longest contexts was reduced because of cost and API limits.
+
+\paragraph{Protocol.} We use a zero-shot setting with one basic user prompt containing the question and output-format instructions (examples are given for the output format only); there is no system prompt and no few-shot examples. Decoding is greedy (temperature 0). Models are accessed through the VertexAI, OpenAI and Reka APIs. The raw model output is parsed into the required format by Gemini 1.5 Flash, and the parsed answer is scored by exact match. For most models each experiment is repeated on 5 different sets of haystacks. The version identifiers of the API models were not recorded in our logs.
+
+\subsection{Overall results}
+\label{sec:overall}
+Table~\ref{tab:overall} reports accuracy averaged over the five abstract tasks (Single, Multiple, Conditional, Threading, Multi-threading), and Figures~\ref{fig:overall_thread} (main text) and~\ref{fig:overall_mc} (Appendix~\ref{app:figures}) show per-task curves with 95\% confidence intervals. Per-task accuracy tables are in Appendix~\ref{app:tables}. Accuracy falls with context length for every model. At the shortest length (1.2k) the best averages are GPT-4o (93.2), Claude 3.5 Sonnet (91.5) and Gemini 1.5 Pro (87.7), while Reka Core (59.8), Reka Flash (58.8), Jamba 1.5 Mini (55.4), LLaMA 3.1 8b (54.9) and Gemini 1.0 Pro (59.7) are already below 60. The ranking changes with length: Claude 3.5 Sonnet is ahead of Gemini 1.5 Pro up to 32k (e.g.\ 75.9 vs.\ 72.7), but behind from 64k (63.2 vs.\ 69.2), and at 128k it drops to 50.6, below GPT-4o (60.9) and Gemini 1.5 Pro (65.2). At 128k LLaMA 3.1 70b averages 4.5, below LLaMA 3.1 8b (13.7); this is driven by its Single Needle (18.2), Multiple Needles (1.9), Conditional Needles (1.8) scores (Appendix Tables~\ref{tab:single}--\ref{tab:cond}). Only Gemini 1.5 Flash was run on the full range for every task; its average falls from 80.7 at 1.2k to 19.7 at 630k. Two anomalies in the tables are not explained by our logs: Reka Core scores 0.0 on Single Needle at 5k (so its average there is 17.0, below its 10k value of 33.5), and LLaMA 3.1 405b scores only 16.7 on Multiple Needles at 1.2k, rising to 98.6 at 10k.
+
+\begin{table}[t]
+\caption{Overall accuracy (\%) averaged over the five abstract tasks, by context length (LLaMA 3.1 tokens). ``--'' means not evaluated at that length (the average requires all five tasks).}
+\label{tab:overall}
+\begin{center}
+\scriptsize
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{lrrrrrrrrrrrr}
+\toprule
+Model & 1.2k & 2.5k & 5k & 10k & 20k & 32k & 64k & 128k & 180k & 250k & 500k & 630k \\
+\midrule
+Gemini 1.5 Pro & 87.7 & 81.1 & 76.7 & 78.6 & 74.8 & 72.7 & 69.2 & 65.2 & -- & -- & -- & -- \\
+Gemini 1.5 Flash & 80.7 & 73.3 & 70.1 & 67.5 & 65.7 & 60.1 & 53.9 & 53.3 & 46.1 & 37.4 & 21.3 & 19.7 \\
+Jamba 1.5 Large & 70.8 & 63.5 & 60.2 & 57.5 & 47.1 & 43.9 & 43.4 & 40.4 & -- & -- & -- & -- \\
+Jamba 1.5 Mini & 55.4 & 50.4 & 44.8 & 39.0 & 33.3 & 30.4 & 27.2 & 20.4 & -- & -- & -- & -- \\
+Claude 3.5 Sonnet & 91.5 & 88.7 & 84.9 & 80.9 & 79.4 & 75.9 & 63.2 & 50.6 & 48.0 & -- & -- & -- \\
+Claude 3 Sonnet & 82.0 & 73.7 & 67.9 & 52.0 & 44.6 & 44.7 & 39.9 & 38.8 & 37.6 & -- & -- & -- \\
+Claude 3 Haiku & 71.8 & 65.7 & 62.8 & 59.3 & 53.3 & 50.3 & 43.0 & 37.2 & 37.4 & -- & -- & -- \\
+GPT-4o & 93.2 & 86.1 & 81.6 & 74.1 & 71.9 & 68.6 & 64.9 & 60.9 & -- & -- & -- & -- \\
+GPT-4o mini & 75.7 & 67.9 & 64.7 & 61.8 & 58.3 & 56.3 & 51.3 & 42.9 & -- & -- & -- & -- \\
+Reka Core & 59.8 & 53.8 & 17.0 & 33.5 & 29.6 & 27.0 & 24.9 & -- & -- & -- & -- & -- \\
+Reka Flash & 58.8 & 43.5 & 31.2 & 29.8 & 26.8 & 25.4 & 20.4 & 14.1 & -- & -- & -- & -- \\
+LLaMA 3.1 8b & 54.9 & 49.8 & 45.3 & 40.9 & 33.6 & 29.0 & 26.0 & 13.7 & -- & -- & -- & -- \\
+LLaMA 3.1 70b & 78.1 & 68.9 & 66.0 & 61.9 & 57.1 & 52.5 & 38.5 & 4.5 & -- & -- & -- & -- \\
+LLaMA 3.1 405b & 76.7 & 77.1 & 70.5 & 69.8 & 62.8 & 55.2 & 39.3 & 19.6 & -- & -- & -- & -- \\
+Gemini 1.0 Pro & 59.7 & 46.9 & 42.5 & 40.9 & 27.8 & -- & -- & -- & -- & -- & -- & -- \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
+
+\begin{figure}[t]
+\begin{center}
+\includegraphics[width=\linewidth]{figures/figure_8.png}
+\end{center}
+\caption{Overall accuracy for Threading (left) and Multi-threading (right) as a function of context length. Shaded regions show 95\% confidence intervals.}
+\label{fig:overall_thread}
+\end{figure}
+
+\subsection{Retrieval tasks: effective context length is shorter than the advertised limit}
+\label{sec:retrieval}
+\paragraph{Single Needle.} Accuracy averaged over depths (Appendix Table~\ref{tab:single}, Figure~\ref{fig:single_overall}) is 100\% at 1.2k for all models except LLaMA 3.1 8b (96.4), and stays near 100\% to 10k for most. Exceptions are Reka Flash (83.6 at 10k), Reka Core (0.0 at 5k, unexplained), and, at 20k, Gemini 1.0 Pro (76.4) and Mistral Nemo (12.7). GPT-4o (up to 128k, its limit) and Jamba 1.5 Large (up to 180k) are perfect over every tested length. For other models accuracy declines at long context: at 128k LLaMA 3.1 70b scores 18.2, Reka Flash 50.9, LLaMA 3.1 8b 50.9 and Claude 3 Haiku 74.5, and Gemini 1.5 Pro falls from 96.4 at 128k to 76.4 at 250k, 45.5 at 500k and 30.9 at 630k (Gemini 1.5 Flash: 32.7 at 630k). Most models therefore have an effective context length smaller than their supported length (Table~\ref{tab:effective}, Figure~\ref{fig:contours}): Gemini 1.5 Pro 315k characters (13\% of its advertised 2472k), Gemini 1.5 Flash 132k (11\%), Claude 3.5 Sonnet 169k (55\%), GPT-4o mini 120k (56\%), and only Jamba 1.5 Large, Claude 3 Sonnet and GPT-4o reach 100\%. The depth heatmaps (Figure~\ref{fig:single_heat}) show that errors at long contexts concentrate towards the middle of the context for the majority of models, in line with the lost-in-the-middle phenomenon \citep{liu2024lost}. The Reka models are poor even in this simplest task (effective length 5k characters, 2\% of the limit).
+
+\begin{figure}[t]
+\begin{center}
+\includegraphics[width=\linewidth]{figures/figure_4.png}
+\end{center}
+\caption{Single Needle heatmaps (accuracy by needle depth and context length) for GPT-4o, GPT-4o mini, Claude 3.5 Sonnet and Gemini 1.5 Flash. For most models the effective context length is less than the context limit, and at longer contexts retrieval precision decreases towards the middle of the context.}
+\label{fig:single_heat}
+\end{figure}
+
+\paragraph{Multiple Needles.} Accuracy falls more steeply with length than for a single needle (Appendix Table~\ref{tab:multi}): Jamba 1.5 Mini goes from 71.9 at 1.2k to 13.5 at 128k, versus 78.2 for Single Needle at 128k; Gemini 1.5 Flash scores 84.0 (Multiple) against 89.1 (Single) at 128k and 10.0 against 32.7 at 630k; Claude 3 Haiku 67.0 against 83.6 at 180k. Several models fall below 20\% as they approach their limits, e.g.\ Reka Core (0.0 at 128k), LLaMA 3.1 70b (1.9) and LLaMA 3.1 8b (16.8). Not all models show this gap: GPT-4o scores 99.8 at 128k and Claude 3.5 Sonnet 97.3. In the heatmaps (Figure~\ref{fig:multi_heat}) the context length has a markedly larger effect than the number of needles or whether they are random or clustered. The effective context lengths in Table~\ref{tab:effective} do not mirror the accuracy gap: at 10 needles they are \emph{longer} than the Single Needle values for 9 of the 15 models (e.g.\ Gemini 1.5 Pro 430k vs.\ 315k characters, Gemini 1.5 Flash 294k vs.\ 132k, Claude 3 Haiku 201k vs.\ 87k, LLaMA 3.1 70b 114k vs.\ 22k), equal for four, and shorter only for Jamba 1.5 Mini (17k vs.\ 87k) and LLaMA 3.1 405b (124k vs.\ 138k). This differs from the expectation that multi-needle limits would be shorter. A possible reason, which we did not test, is that the Single Needle value is limited by the worst needle depth whereas the multi-needle value is taken along the needle-count axis. For the stronger Gemini 1.5 Flash, clustered and random placement gave similar accuracy.
+
+\begin{figure}[t]
+\begin{center}
+\includegraphics[width=\linewidth]{figures/figure_5.png}
+\end{center}
+\caption{Multiple Needles heatmaps (accuracy by number of needles and context length; random vs.\ clustered needles) for GPT-4o and Gemini 1.5 Flash. Context length has a substantially greater effect on performance than needle placement or the number of needles.}
+\label{fig:multi_heat}
+\end{figure}
+
+\paragraph{Conditional Needles.} This task is harder and reveals larger differences (Appendix Table~\ref{tab:cond}). Accuracy falls with the number of matching pairs in the random setting, and retrieval is easier when matching pairs are clustered (Figure~\ref{fig:cond_heat}). The special character matters: performance was notably lower for \texttt{.} than for \texttt{*}. Models vary widely in context length robustness. Claude 3 Sonnet collapses from 99.9 at 2.5k to 45.0 at 10k and 0.0 at 64k; Jamba 1.5 Large falls from 98.0 at 1.2k to 30.7 at 20k; LLaMA 3.1 405b stays at or above 85.6 until 32k but is at 16.7 at 64k; and Gemini 1.5 Pro and Flash remain comparatively strong, with Gemini 1.5 Pro at 59.9 at 500k and Flash at 54.8 at 630k. Surprisingly, at 630k Gemini 1.5 Flash scores higher on Conditional (54.8) than on Multiple Needles (10.0), and Gemini 1.5 Pro's Conditional accuracy is non-monotonic (77.9 at 180k, 86.2 at 250k); we have no tested explanation for these effects. Effective context lengths at 10 needles are very short for most models (Table~\ref{tab:effective}): the best are Gemini 1.5 Pro (220k characters, 9\% of its limit), Claude 3.5 Sonnet (121k, 39\%) and LLaMA 3.1 405b (60k, 28\%), while Gemini 1.0 Pro is at 0.
+
+\begin{figure}[t]
+\begin{center}
+\includegraphics[width=\linewidth]{figures/figure_6.png}
+\end{center}
+\caption{Conditional Needles heatmaps (accuracy by number of matching needles and context length; random vs.\ clustered) for GPT-4o and Gemini 1.5 Flash. Needles prove easier to retrieve when clustered.}
+\label{fig:cond_heat}
+\end{figure}
+
+\begin{table}[t]
+\caption{Effective context lengths in thousands of characters (percentage of the advertised limit in parentheses). Multiple and Conditional Needles are at 10 needles; Threading and Multi-threading at 5 steps. The threshold is not recorded in our logs (Section~\ref{sec:metric}); 0 means the effective length is below the shortest tested haystack.}
+\label{tab:effective}
+\begin{center}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrrrrrr}
+\toprule
+Model & Limit & Single & Multiple@10 & Cond.@10 & Thread.@5 & Multi-thr.@5 \\
+\midrule
+Gemini 1.5 Pro & 2472 & 315 (13\%) & 430 (17\%) & 220 (9\%) & 0 (0\%) & 0 (0\%) \\
+Gemini 1.5 Flash & 1236 & 132 (11\%) & 294 (24\%) & 44 (4\%) & 0 (0\%) & 0 (0\%) \\
+Jamba 1.5 Large & 295 & 295 (100\%) & 295 (100\%) & 10 (3\%) & 0 (0\%) & 0 (0\%) \\
+Jamba 1.5 Mini & 295 & 87 (29\%) & 17 (6\%) & 10 (3\%) & 0 (0\%) & 0 (0\%) \\
+Claude 3.5 Sonnet & 309 & 169 (55\%) & 309 (100\%) & 121 (39\%) & 4 (1\%) & 3 (1\%) \\
+Claude 3 Sonnet & 309 & 309 (100\%) & 309 (100\%) & 14 (5\%) & 0 (0\%) & 0 (0\%) \\
+Claude 3 Haiku & 309 & 87 (28\%) & 201 (65\%) & 18 (6\%) & 0 (0\%) & 0 (0\%) \\
+GPT-4o & 214 & 214 (100\%) & 214 (100\%) & 14 (7\%) & 7 (3\%) & 3 (1\%) \\
+GPT-4o mini & 214 & 120 (56\%) & 176 (82\%) & 43 (20\%) & 0 (0\%) & 0 (0\%) \\
+Reka Core & 214 & 5 (2\%) & 5 (2\%) & 3 (1\%) & 0 (0\%) & 0 (0\%) \\
+Reka Flash & 214 & 5 (2\%) & 9 (4\%) & 3 (1\%) & 0 (0\%) & 0 (0\%) \\
+LLaMA 3.1 8b & 214 & 14 (7\%) & 22 (10\%) & 34 (16\%) & 0 (0\%) & 0 (0\%) \\
+LLaMA 3.1 70b & 214 & 22 (10\%) & 114 (53\%) & 34 (16\%) & 0 (0\%) & 0 (0\%) \\
+LLaMA 3.1 405b & 214 & 138 (64\%) & 124 (58\%) & 60 (28\%) & 0 (0\%) & 3 (1\%) \\
+Gemini 1.0 Pro & 38 & 24 (63\%) & 31 (82\%) & 0 (0\%) & 0 (0\%) & 0 (0\%) \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
+
+\subsection{Threading: following a chain is far harder than retrieving one fact}
+\label{sec:threading}
+Threading accuracy (Appendix Table~\ref{tab:thread}, Figure~\ref{fig:overall_thread}) is far below single-step retrieval, and it falls with both context length and thread length (Figure~\ref{fig:thread_dir}). At 128k tokens, GPT-4o scores 100\% on Single Needle but 7.2\% on Threading; Gemini 1.5 Pro scores 96.4\% versus 23.3\%, Claude 3.5 Sonnet 90.9\% versus 5.6\%. At the shortest length, 1.2k, the best Threading accuracies are Claude 3.5 Sonnet (78.3), GPT-4o (75.0), LLaMA 3.1 405b (75.0), Mistral Large (68.9) and Gemini 1.5 Pro (57.8), and the weakest models are close to zero (Jamba 1.5 Mini 5.6, Mistral Nemo 12.2, LLaMA 3.1 8b 13.2). For many models (e.g.\ Gemini 1.5 Flash, Claude 3 Haiku) accuracy plateaus at nearly zero for long contexts (Gemini 1.5 Flash: 0.6 at 630k). Only Gemini 1.5 Pro keeps over 20\% at 128k (23.3). The effective context length for a 5-step thread (Table~\ref{tab:effective}) is non-zero only for GPT-4o (7k characters, 3\% of its limit) and Claude 3.5 Sonnet (4k, 1\%), and is zero (below the shortest tested haystack) for all the other models; this supports our hypothesis that the effective limit for recursive tasks is much shorter than for retrieval.
+
+\textbf{Direction matters.} Almost all models follow forward threads much better than backward threads (Figure~\ref{fig:thread_dir}). The exception is Claude 3.5 Sonnet, which also follows backward threads, particularly at shorter contexts, where its heatmap is largely dark green up to about 32k tokens. By contrast GPT-4o mini fails on almost all backward threads, and Gemini 1.5 Flash and GPT-4o succeed on backward threads mainly at the shortest contexts and thread lengths (read from the heatmaps).
+
+\begin{figure}[t]
+\begin{center}
+\includegraphics[width=\linewidth]{figures/figure_9.png}
+\end{center}
+\caption{Threading accuracy by thread length and context length for forward-travelling (top) and backward-travelling (bottom) threads, for GPT-4o mini, GPT-4o, Gemini 1.5 Flash and Claude 3.5 Sonnet. For most models forward-travelling threads are easier to follow; Claude 3.5 Sonnet is the exception.}
+\label{fig:thread_dir}
+\end{figure}
+
+\subsection{Multi-threading: models appear thread-safe in the abstract setting}
+\label{sec:multithread}
+Multi-threading accuracy also falls with context length (Appendix Table~\ref{tab:multithread}, Figure~\ref{fig:overall_thread}), and at 128k it is at most 24.6 (Gemini 1.5 Pro, with GPT-4o at 15.2 and Claude 3.5 Sonnet at 13.8) and at most 7.8 for every other model tested at that length. However, increasing the number of simultaneous threads from 2 to 5 did not lead to a marked change in performance (Figure~\ref{fig:threadsafe_n}): the heatmaps for $N=2$ and $N=5$ threads look similar for the four models shown (GPT-4o, Claude 3.5 Sonnet, Gemini 1.5 Pro, LLaMA 3.1 405b). Thus, within the tested range, the models behave as if they were ``thread-safe''. In a dedicated experiment (Figure~\ref{fig:threadsafe}; random-direction threads of length 3 in a 20k-token haystack, averaged over 10 repeats), Claude 3.5 Sonnet showed no degradation up to 25 threads (the fraction of retrieved threads stays at roughly 60\%, read off the plot), whereas GPT-4o and Gemini 1.5 Pro showed only a gradual decline (to roughly 30\% and 40\% at 25 threads, again approximate). The multi-threading averages in the tables are not directly comparable with Threading, since we do not have matched thread-length mixtures: at 1.2k Multi-threading is higher than Threading for the same model (e.g.\ Gemini 1.5 Pro 82.2 vs.\ 57.8).
+
+\begin{figure}[t]
+\begin{center}
+\includegraphics[width=\linewidth]{figures/figure_10.png}
+\end{center}
+\caption{Frontier LLMs are thread-safe: percentage of threads retrieved as the number of concurrent threads grows from 2 to 25. Each point is an average over 10 repeats retrieving randomly directed threads of length 3 in a 20k LLaMA 3.1 token haystack.}
+\label{fig:threadsafe}
+\end{figure}
+
+\subsection{Branched threading and natural-language threading}
+\label{sec:natural}
+\paragraph{Branched threading.} When keys branch into multiple paths and the longest thread must be followed (Figure~\ref{fig:branched}), accuracy is low and falls rapidly with context length: the best curve, Claude 3.5 Sonnet, starts at about 73\% at the shortest lengths and falls to roughly 18\% at 64k and 7\% at 180k. Beyond about 20k tokens every model is below roughly 30\%, and most are close to zero by 64k--128k (all values approximate, read from the plot). Only Gemini 1.5 Flash was run beyond 180k tokens in this experiment, where its accuracy is a few percent.
+
+\paragraph{Natural-language threads.} Models also struggled to follow threads through natural text (the Roman-history haystacks), as in the abstract setting, and with worse performance at longer contexts (Figure~\ref{fig:nl_thread}). The preference for forward-travelling threads was even more apparent than in the abstract setting: almost no backward-travelling threads were correctly retrieved, whereas the forward panels show correct answers at short contexts. Multi-threading in natural language was much harder than in the abstract setting, even when the threads are forward-directed (Figure~\ref{fig:nl_multi}): in this experiment (random-direction threads of length 3 in a $\sim$20k-token haystack, 5 repeats) the fraction of threads retrieved by GPT-4o, Claude 3.5 Sonnet and Gemini 1.5 Pro is close to zero for essentially all numbers of threads (at most about 10\%, read off the plot). Response times (Appendix Figures~\ref{fig:nl_time_thread} and~\ref{fig:nl_time_multi}) grow with context length and with the number of threads respectively, e.g.\ for threading from roughly 0.5--2.5 s at the shortest lengths to roughly 7--27 s at the largest tested lengths, depending on the model (values approximate, from the plot).
+
+\begin{figure}[t]
+\begin{center}
+\includegraphics[width=\linewidth]{figures/figure_12.png}
+\end{center}
+\caption{Threading through natural text (GPT-4o mini, GPT-4o, Gemini 1.5 Flash, Claude 3.5 Sonnet), showing a clear preference for forward-moving threads (top) over backward-moving ones (bottom).}
+\label{fig:nl_thread}
+\end{figure}
+
+%%%%%%%%% EXPERIMENTS %%%%%%%%%
+
+\section{Conclusion}
+\label{sec:conclusion}
+%%%%%%%%% CONCLUSION %%%%%%%%%
+We introduced knowledge-free, synthetic long-context tasks centred on threads of linked key--value pairs, and evaluated 17 LLMs on haystacks of up to 630k tokens. Within this benchmark, most models have an effective context length well below their advertised limit already for retrieval, and following a 5-step thread yields a non-zero effective length only for GPT-4o and Claude 3.5 Sonnet (7k and 4k characters). Forward threads are easier than backward ones for almost all models (Claude 3.5 Sonnet being the exception), and the models tested showed no marked degradation from 2 to 5 concurrent threads in the abstract setting, whereas the natural-language ablation shows that multi-threading is much harder there. Since tokenizers count the same text very differently, context lengths should be compared in a common unit such as characters.
+
+\paragraph{Limitations.} Our study is behavioural and does not identify mechanisms: the ``thread safety'' observation says nothing about how attention handles parallel streams, and the reasons for the forward/backward asymmetry, for the weak Reka and LLaMA 3.1 70b results at long context, and for the anomalies noted in Section~\ref{sec:overall} are untested. The threshold $\tau$ of the effective context length is not recorded in our logs, so we use effective lengths only comparatively. Most results average over 5 haystack sets (fewer for the largest models at their longest contexts) and we report no significance tests, so small differences should not be over-interpreted. Answers were parsed by a single LLM (Gemini 1.5 Flash), which might bias results, and we use one zero-shot prompt per task, so results may depend on prompt wording and we did not test chain-of-thought-style prompting. The abstract UUID format, though it removes dependence on knowledge, differs from natural text, and our natural-language ablation covers a smaller set of models and settings. Future work includes a mechanistic study of thread following.
+%%%%%%%%% CONCLUSION %%%%%%%%%
+
+%%%%%%%%% REFERENCES %%%%%%%%%
+\bibliography{references}
+\bibliographystyle{iclr2025_conference}
+%%%%%%%%% REFERENCES %%%%%%%%%
+
+%%%%%%%%% Appendix %%%%%%%%%
+\appendix
+\section{Per-task accuracy tables}
+\label{app:tables}
+Tables~\ref{tab:single}--\ref{tab:multithread} give the accuracy (\%) of each model on each abstract task by context length (LLaMA 3.1 tokens); ``--'' means not evaluated. Single Needle is averaged over needle depths.
+
+\begin{table}[h]
+\caption{Single Needle accuracy (\%), depth-averaged.}
+\label{tab:single}
+\begin{center}
+\scriptsize
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{lrrrrrrrrrrrr}
+\toprule
+Model & 1.2k & 2.5k & 5k & 10k & 20k & 32k & 64k & 128k & 180k & 250k & 500k & 630k \\
+\midrule
+Gemini 1.5 Pro & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 98.2 & 98.2 & 96.4 & 94.5 & 76.4 & 45.5 & 30.9 \\
+Gemini 1.5 Flash & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 94.5 & 83.6 & 89.1 & 89.1 & 74.5 & 34.5 & 32.7 \\
+Jamba 1.5 Large & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & -- & -- & -- \\
+Jamba 1.5 Mini & 100.0 & 100.0 & 98.2 & 98.2 & 96.4 & 100.0 & 94.5 & 78.2 & 72.7 & -- & -- & -- \\
+Claude 3.5 Sonnet & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 98.2 & 90.9 & 87.3 & -- & -- & -- \\
+Claude 3 Sonnet & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 94.5 & -- & -- & -- \\
+Claude 3 Haiku & 100.0 & 100.0 & 100.0 & 100.0 & 98.2 & 100.0 & 94.5 & 74.5 & 83.6 & -- & -- & -- \\
+GPT-4o & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & -- & -- & -- & -- \\
+GPT-4o mini & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 98.2 & 94.5 & 80.0 & -- & -- & -- & -- \\
+Reka Core & 100.0 & 100.0 & 0.0 & 94.5 & 87.3 & 89.1 & 87.3 & 61.8 & -- & -- & -- & -- \\
+Reka Flash & 100.0 & 100.0 & 76.4 & 83.6 & 85.5 & 76.4 & 56.4 & 50.9 & -- & -- & -- & -- \\
+LLaMA 3.1 8b & 96.4 & 98.2 & 100.0 & 94.5 & 98.2 & 89.1 & 87.3 & 50.9 & -- & -- & -- & -- \\
+LLaMA 3.1 70b & 100.0 & 96.4 & 96.4 & 98.2 & 96.4 & 89.1 & 89.1 & 18.2 & -- & -- & -- & -- \\
+LLaMA 3.1 405b & 100.0 & 100.0 & 100.0 & 100.0 & 98.2 & 100.0 & 100.0 & 80.0 & -- & -- & -- & -- \\
+Gemini 1.0 Pro & 100.0 & 100.0 & 100.0 & 98.2 & 76.4 & -- & -- & -- & -- & -- & -- & -- \\
+Mistral Large & 100.0 & 100.0 & 100.0 & 100.0 & 98.2 & -- & -- & -- & -- & -- & -- & -- \\
+Mistral Nemo & 100.0 & 100.0 & 100.0 & 100.0 & 12.7 & -- & -- & -- & -- & -- & -- & -- \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
+
+\begin{table}[h]
+\caption{Multiple Needles accuracy (\%).}
+\label{tab:multi}
+\begin{center}
+\scriptsize
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{lrrrrrrrrrrrr}
+\toprule
+Model & 1.2k & 2.5k & 5k & 10k & 20k & 32k & 64k & 128k & 180k & 250k & 500k & 630k \\
+\midrule
+Gemini 1.5 Pro & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 99.8 & 97.4 & 96.3 & 94.7 & 76.7 & 34.6 & 30.0 \\
+Gemini 1.5 Flash & 100.0 & 98.9 & 100.0 & 100.0 & 99.9 & 86.7 & 86.3 & 84.0 & 67.7 & 46.3 & 18.5 & 10.0 \\
+Jamba 1.5 Large & 99.6 & 99.4 & 99.5 & 98.0 & 95.5 & 92.6 & 88.4 & 83.9 & -- & -- & -- & -- \\
+Jamba 1.5 Mini & 71.9 & 67.0 & 63.0 & 56.6 & 46.4 & 35.0 & 21.4 & 13.5 & -- & -- & -- & -- \\
+Claude 3.5 Sonnet & 100.0 & 100.0 & 100.0 & 99.9 & 99.7 & 99.6 & 99.1 & 97.3 & 85.9 & -- & -- & -- \\
+Claude 3 Sonnet & 100.0 & 100.0 & 100.0 & 100.0 & 99.5 & 98.6 & 97.0 & 93.8 & 91.7 & -- & -- & -- \\
+Claude 3 Haiku & 99.9 & 100.0 & 99.4 & 99.7 & 98.5 & 96.9 & 94.9 & 80.2 & 67.0 & -- & -- & -- \\
+GPT-4o & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 99.9 & 99.8 & -- & -- & -- & -- \\
+GPT-4o mini & 99.9 & 99.8 & 99.0 & 98.6 & 97.2 & 95.6 & 85.5 & 70.5 & -- & -- & -- & -- \\
+Reka Core & 97.6 & 82.7 & 64.7 & 50.0 & 54.8 & 42.9 & 31.6 & 0.0 & -- & -- & -- & -- \\
+Reka Flash & 94.9 & 77.9 & 68.2 & 55.2 & 48.1 & 49.8 & 45.0 & 19.4 & -- & -- & -- & -- \\
+LLaMA 3.1 8b & 98.0 & 94.7 & 88.1 & 78.3 & 63.6 & 51.8 & 40.9 & 16.8 & -- & -- & -- & -- \\
+LLaMA 3.1 70b & 100.0 & 100.0 & 100.0 & 99.9 & 97.7 & 91.2 & 73.2 & 1.9 & -- & -- & -- & -- \\
+LLaMA 3.1 405b & 16.7 & 55.6 & 88.2 & 98.6 & 94.0 & 88.2 & 77.3 & 17.7 & -- & -- & -- & -- \\
+Gemini 1.0 Pro & 99.8 & 99.9 & 98.2 & 97.4 & 58.5 & -- & -- & -- & -- & -- & -- & -- \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
+
+\begin{table}[h]
+\caption{Conditional Needles accuracy (\%).}
+\label{tab:cond}
+\begin{center}
+\scriptsize
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{lrrrrrrrrrrrr}
+\toprule
+Model & 1.2k & 2.5k & 5k & 10k & 20k & 32k & 64k & 128k & 180k & 250k & 500k & 630k \\
+\midrule
+Gemini 1.5 Pro & 98.6 & 98.3 & 95.2 & 97.3 & 93.6 & 95.7 & 92.4 & 85.6 & 77.9 & 86.2 & 59.9 & -- \\
+Gemini 1.5 Flash & 96.3 & 96.9 & 94.6 & 94.3 & 90.2 & 86.8 & 78.8 & 78.8 & 66.7 & 64.1 & 52.2 & 54.8 \\
+Jamba 1.5 Large & 98.0 & 92.4 & 85.4 & 71.0 & 30.7 & 25.0 & 27.1 & 17.1 & -- & -- & -- & -- \\
+Jamba 1.5 Mini & 80.5 & 66.3 & 46.0 & 30.7 & 19.6 & 15.9 & 20.3 & 10.6 & -- & -- & -- & -- \\
+Claude 3.5 Sonnet & 88.9 & 92.2 & 89.8 & 88.3 & 87.1 & 87.7 & 71.4 & 45.3 & 51.4 & -- & -- & -- \\
+Claude 3 Sonnet & 99.9 & 99.9 & 98.1 & 45.0 & 16.1 & 17.0 & 0.0 & 0.1 & 0.0 & -- & -- & -- \\
+Claude 3 Haiku & 99.2 & 94.3 & 90.2 & 84.9 & 60.9 & 50.8 & 21.8 & 28.9 & 33.5 & -- & -- & -- \\
+GPT-4o & 100.0 & 99.8 & 99.2 & 97.5 & 91.2 & 92.8 & 89.9 & 82.3 & -- & -- & -- & -- \\
+GPT-4o mini & 98.2 & 98.3 & 92.9 & 88.9 & 80.1 & 77.4 & 76.7 & 63.9 & -- & -- & -- & -- \\
+Reka Core & 56.9 & 61.2 & 16.9 & 21.7 & 4.7 & 2.8 & 5.6 & -- & -- & -- & -- & -- \\
+Reka Flash & 68.8 & 37.7 & 6.7 & 6.6 & 0.2 & 0.0 & 0.0 & 0.0 & -- & -- & -- & -- \\
+LLaMA 3.1 8b & 52.9 & 51.2 & 34.1 & 31.0 & 4.9 & 2.5 & 0.4 & 0.0 & -- & -- & -- & -- \\
+LLaMA 3.1 70b & 97.2 & 98.4 & 99.1 & 97.1 & 85.4 & 80.5 & 30.0 & 1.8 & -- & -- & -- & -- \\
+LLaMA 3.1 405b & 100.0 & 100.0 & 99.8 & 98.5 & 94.7 & 85.6 & 16.7 & 0.2 & -- & -- & -- & -- \\
+Gemini 1.0 Pro & 54.0 & 17.4 & 11.0 & 8.0 & 1.1 & -- & -- & -- & -- & -- & -- & -- \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
+
+\begin{table}[h]
+\caption{Threading accuracy (\%).}
+\label{tab:thread}
+\begin{center}
+\scriptsize
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{lrrrrrrrrrrrr}
+\toprule
+Model & 1.2k & 2.5k & 5k & 10k & 20k & 32k & 64k & 128k & 180k & 250k & 500k & 630k \\
+\midrule
+Gemini 1.5 Pro & 57.8 & 42.2 & 35.0 & 37.8 & 29.4 & 25.0 & 23.3 & 23.3 & -- & -- & -- & -- \\
+Gemini 1.5 Flash & 46.7 & 33.9 & 25.6 & 18.3 & 16.7 & 13.9 & 10.0 & 6.7 & 2.8 & 0.0 & 1.1 & 0.6 \\
+Jamba 1.5 Large & 23.9 & 12.2 & 8.3 & 5.6 & 5.6 & 0.6 & 1.1 & 0.0 & -- & -- & -- & -- \\
+Jamba 1.5 Mini & 5.6 & 7.8 & 3.3 & 1.7 & 1.7 & 0.0 & 0.0 & 0.0 & -- & -- & -- & -- \\
+Claude 3.5 Sonnet & 78.3 & 72.2 & 61.7 & 53.3 & 52.2 & 43.9 & 13.3 & 5.6 & 4.4 & -- & -- & -- \\
+Claude 3 Sonnet & 40.0 & 26.7 & 17.2 & 7.2 & 6.7 & 2.8 & 1.1 & 0.0 & 0.0 & -- & -- & -- \\
+Claude 3 Haiku & 25.6 & 10.0 & 7.2 & 3.3 & 1.7 & 0.0 & 1.7 & 0.6 & 1.1 & -- & -- & -- \\
+GPT-4o & 75.0 & 61.1 & 51.1 & 30.0 & 23.3 & 16.1 & 14.4 & 7.2 & -- & -- & -- & -- \\
+GPT-4o mini & 37.2 & 22.8 & 14.4 & 8.3 & 5.0 & 0.0 & 0.0 & 0.0 & -- & -- & -- & -- \\
+Reka Core & 27.8 & 22.2 & 0.0 & 0.0 & 0.0 & 0.0 & 0.0 & -- & -- & -- & -- & -- \\
+Reka Flash & 19.4 & 0.0 & 2.8 & 2.8 & 0.0 & 0.0 & 0.0 & 0.0 & -- & -- & -- & -- \\
+LLaMA 3.1 8b & 13.2 & 1.4 & 0.7 & 0.0 & 0.0 & 0.0 & 0.0 & 0.0 & -- & -- & -- & -- \\
+LLaMA 3.1 70b & 38.0 & 21.3 & 13.0 & 7.4 & 1.9 & 0.0 & 0.0 & 0.0 & -- & -- & -- & -- \\
+LLaMA 3.1 405b & 75.0 & 58.3 & 20.8 & 29.2 & 12.5 & 0.0 & 0.0 & 0.0 & -- & -- & -- & -- \\
+Gemini 1.0 Pro & 23.3 & 8.9 & 2.2 & 0.6 & 1.1 & -- & -- & -- & -- & -- & -- & -- \\
+Mistral Large & 68.9 & 45.0 & 31.1 & 10.6 & 1.1 & -- & -- & -- & -- & -- & -- & -- \\
+Mistral Nemo & 12.2 & 7.2 & 2.2 & 0.0 & 0.0 & -- & -- & -- & -- & -- & -- & -- \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
+
+\begin{table}[h]
+\caption{Multi-threading accuracy (\%).}
+\label{tab:multithread}
+\begin{center}
+\scriptsize
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{lrrrrrrrrrrrr}
+\toprule
+Model & 1.2k & 2.5k & 5k & 10k & 20k & 32k & 64k & 128k & 180k & 250k & 500k & 630k \\
+\midrule
+Gemini 1.5 Pro & 82.2 & 65.1 & 53.2 & 57.9 & 50.7 & 44.9 & 34.6 & 24.6 & -- & -- & -- & -- \\
+Gemini 1.5 Flash & 60.5 & 36.9 & 30.4 & 25.1 & 21.9 & 18.5 & 10.5 & 7.8 & 4.0 & 2.2 & 0.3 & 0.5 \\
+Jamba 1.5 Large & 32.5 & 13.5 & 8.0 & 13.0 & 3.8 & 1.2 & 0.6 & 1.2 & -- & -- & -- & -- \\
+Jamba 1.5 Mini & 18.9 & 10.8 & 13.6 & 7.9 & 2.5 & 1.0 & 0.0 & 0.0 & -- & -- & -- & -- \\
+Claude 3.5 Sonnet & 90.1 & 79.1 & 72.8 & 62.8 & 58.2 & 48.5 & 33.9 & 13.8 & 11.1 & -- & -- & -- \\
+Claude 3 Sonnet & 69.9 & 42.1 & 24.2 & 7.6 & 1.0 & 5.1 & 1.5 & 0.0 & 1.6 & -- & -- & -- \\
+Claude 3 Haiku & 34.1 & 24.2 & 17.4 & 8.7 & 7.4 & 4.0 & 2.3 & 1.6 & 1.6 & -- & -- & -- \\
+GPT-4o & 90.9 & 69.5 & 57.5 & 42.9 & 44.9 & 34.1 & 19.9 & 15.2 & -- & -- & -- & -- \\
+GPT-4o mini & 43.0 & 18.6 & 17.3 & 13.1 & 9.3 & 10.3 & 0.0 & 0.0 & -- & -- & -- & -- \\
+Reka Core & 16.8 & 2.9 & 3.5 & 1.5 & 1.3 & 0.0 & 0.2 & -- & -- & -- & -- & -- \\
+Reka Flash & 11.1 & 1.7 & 2.0 & 0.7 & 0.2 & 0.6 & 0.8 & 0.0 & -- & -- & -- & -- \\
+LLaMA 3.1 8b & 14.0 & 3.3 & 3.5 & 0.9 & 1.1 & 1.5 & 1.6 & 0.6 & -- & -- & -- & -- \\
+LLaMA 3.1 70b & 55.1 & 28.3 & 21.6 & 6.7 & 4.1 & 1.8 & 0.3 & 0.4 & -- & -- & -- & -- \\
+LLaMA 3.1 405b & 91.6 & 71.5 & 43.7 & 22.7 & 14.5 & 2.2 & 2.4 & 0.3 & -- & -- & -- & -- \\
+Gemini 1.0 Pro & 21.6 & 8.2 & 1.3 & 0.3 & 1.9 & -- & -- & -- & -- & -- & -- & -- \\
+Mistral Large & 71.3 & 49.2 & 34.9 & 14.4 & 8.7 & -- & -- & -- & -- & -- & -- & -- \\
+Mistral Nemo & 19.0 & 14.4 & 9.7 & 7.7 & 3.1 & -- & -- & -- & -- & -- & -- & -- \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
+
+\section{Additional figures}
+\label{app:figures}
+
+\begin{figure}[h]
+\begin{center}
+\includegraphics[width=0.75\linewidth]{figures/figure_17.png}
+\end{center}
+\caption{Single Needle overall performance against context length for all models, with 95\% Wilson confidence intervals.}
+\label{fig:single_overall}
+\end{figure}
+
+\begin{figure}[h]
+\begin{center}
+\includegraphics[width=0.6\linewidth]{figures/figure_15.png}
+\end{center}
+\caption{Mean response times for the natural-text (single) threading experiment. Each point is an average over 65 points (13 thread lengths $\times$ 5 repeats).}
+\label{fig:nl_time_thread}
+\end{figure}
+
+\begin{figure}[h]
+\begin{center}
+\includegraphics[width=0.6\linewidth]{figures/figure_16.png}
+\end{center}
+\caption{Mean response times for the natural-text multi-threading experiment. Each point is an average over 5 points (from 5 repeats).}
+\label{fig:nl_time_multi}
+\end{figure}
+
+\begin{figure}[h]
+\begin{center}
+\includegraphics[width=\linewidth]{figures/figure_7.png}
+\end{center}
+\caption{Overall accuracy for Multiple Needles (left) and Conditional Needles (right) as a function of context length. Shaded regions show 95\% confidence intervals.}
+\label{fig:overall_mc}
+\end{figure}
+
+\begin{figure}[h]
+\begin{center}
+\includegraphics[width=\linewidth]{figures/figure_13.png}
+\end{center}
+\caption{Multi-threading through natural text. Each point is an average over 5 repeats retrieving randomly directed threads of length 3 in a $\sim$20k LLaMA 3.1 token haystack.}
+\label{fig:nl_multi}
+\end{figure}
+
+\begin{figure}[h]
+\begin{center}
+\includegraphics[width=0.95\linewidth]{figures/figure_14.png}
+\end{center}
+\caption{Branched threading accuracy against context length for all models. Shaded regions display 95\% Wilson confidence intervals \citep{brown2001interval}.}
+\label{fig:branched}
+\end{figure}
+
+\begin{figure}[h]
+\begin{center}
+\includegraphics[width=\linewidth]{figures/figure_18.png}
+\end{center}
+\caption{Multi-threading accuracy by thread length and context length when following $N=2$ (top) and $N=5$ (bottom) threads concurrently, for GPT-4o, Claude 3.5 Sonnet, Gemini 1.5 Pro and LLaMA 3.1 405b. Concurrently following $N$ threads does not degrade performance in this range.}
+\label{fig:threadsafe_n}
+\end{figure}
+\begin{figure}[h]
+\begin{center}
+\includegraphics[width=0.8\linewidth]{figures/figure_11.png}
+\end{center}
+\caption{Effective context length frontiers for the Single Needle (left; against needle depth) and Multiple Needles (right; against number of needles) tasks, in thousands of characters with the equivalent LLaMA 3.1 tokens on the secondary axis. Raw contours were used to determine the effective context lengths in Table~\ref{tab:effective}; the contours drawn are smoothed with a Gaussian filter ($\sigma=1.5$) for visual clarity.}
+\label{fig:contours}
+\end{figure}
+%%%%%%%%% Appendix %%%%%%%%%
+
+\end{document}

@@ -1,0 +1,189 @@
+\documentclass{article}
+\usepackage[main]{neurips_2026}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs,graphicx,microtype,xcolor}
+\usepackage[hidelinks]{hyperref}
+\urlstyle{same}
+\newtheorem{proposition}{Proposition}
+\newcommand{\pp}{\,\mathrm{pp}}
+\newcommand{\E}{\mathbb E}
+\newcommand{\Var}{\operatorname{Var}}
+\input{generated/numbers}
+
+\title{Does a Learned Core Earn Its Place?\\ Auditing Small-Budget LLM Benchmarks}
+\author{Anonymous Authors}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+A compact panel learned from historical language models can predict a new model's benchmark score, but its errors can be systematic when the new model responds differently. We study a hybrid: spend part of the query budget on a learned core, use its responses to predict the remaining items, and randomly audit the residuals. The resulting score is exactly unbiased over the audit draw for any fixed target response vector, even if the auxiliary predictor is wrong. Does the learned core pay for itself? Across \NSets{} archived benchmarks with model namespaces held out, at 32 items the half-core design obtains \AuditMae{} percentage points (pp) of mean absolute error, versus \StratMae{} for stratified sampling and \GreedyMae{} for a deterministic greedy ridge panel. The paired excess over stratified sampling is \DiffStrat{} pp (multiplicity-adjusted conditional namespace interval \CIntStrat{}); the hybrid also loses on ranking. On the same core and audit items, residualization reduces exact design variance, but not enough to offset having fewer randomized items. In these archives the learned core helps most when used for prediction, not when used to subsidize a design-unbiased audit.
+\end{abstract}
+
+\section{Introduction}
+When comparing checkpoints, prompts, or decoding settings, scoring every benchmark item for every variant can be expensive. Historical item-level results make it possible to select a short panel, predict the full score from that panel, and reuse the instrument on multiple target models. This changes the problem from measuring an average to predicting it. A model can do very well on the selected items and poorly on their complement, and a prediction rule that is accurate on historical models need not detect the change. The question is not only which items are informative, but also whether spending the entire budget on those items is worth giving up randomized coverage.
+
+There are two distinct objectives. A learned panel should keep absolute errors small and preserve ranking for the target population of interest. A probability sample should estimate the fixed full score without relying on a model of that population. One way to pursue both is to fit a target-specific approximation from responses on a learned core and use a random audit of the remaining items to correct it. The core can be reused across targets. The exact design guarantee comes from the audit, not from assuming that the response predictor transfers. But at a fixed item budget, each core item replaces an audit draw. A useful response predictor is therefore insufficient: it must remove enough residual variance to justify that replacement.
+
+We test this distinction under identical per-target item budgets. We (i) construct a nested score-targeted panel and a finite-population difference estimator with a disjoint, stratified audit, (ii) compare the hybrid to the same core selection used without an audit, to uniform and stratified estimators, and to established families of compression methods, and (iii) use an exact-panel ablation and a variance decomposition to separate the value of residualization from the cost of allocating queries to the core. On the main namespace holdout the core improves ridge prediction relative to random queries, but putting it inside the audit design raises MAE relative to both direct greedy prediction and a fully stratified sample. Rank correlations and close-pair decisions tell different stories: a high overall correlation does not mean a panel can resolve small score gaps.
+
+\section{Related work}
+\label{sec:related}
+\citet{vivek2024anchor} cluster items by model response profiles and weight selected representatives by cluster sizes. \citet{polo2024tiny} adapt this approach to correctness, learn representations of items with multidimensional item-response theory (IRT), and combine weighted estimates with performance predicted on unseen items. \citet{kipnis2025meta} use IRT to choose informative items and calibrated prediction functions to recover scores. \citet{pacchiardi2024hundred} use responses on reference instances together with instance features to predict individual outcomes. \citet{li2025active} also predict unevaluated items and study adaptive acquisition; our panels do not depend on a target's response at selection time.
+
+\citet{zhang2025benchmark} compare many benchmark predictors, emphasize simple random-panel regression and transfer failures, and study a regression-adjusted random panel termed AIPW. We include their random ridge idea and paper-defined AIPW as comparators. AIPW uses the sampled target responses both to train the auxiliary regression across items and to evaluate its adjustment. In contrast, our target-specific predictions are fixed conditional on responses on a disjoint core before any audit outcomes are seen, which gives finite-sample design unbiasedness without assuming a correct regression model. The underlying survey difference estimator is standard; the contribution is to study the query-allocation trade-off for a score-targeted benchmark core, not to propose residual adjustment as a new statistical principle. We isolate this trade-off from the choice of residual predictor by comparing two estimators on the exact same queried items.
+
+\section{Method}
+\label{sec:method}
+\paragraph{Setting.} Let $X\in\{0,1\}^{M\times N}$ contain the historical source responses. For one target, let $y\in\{0,1\}^N$ be its fixed response vector under the archived scoring protocol. The estimand is the item-weighted mean $\mu_y=N^{-1}\sum_{j=1}^N y_j$. Each method observes $X$ and exactly $k$ distinct coordinates of $y$, and outputs one score. We impute neither a latent ability as the final estimand nor an average over future item populations. At scoring time the remaining coordinates are available only to the experiment evaluator.
+
+\subsection{Learned core and item predictions}
+\label{sec:core}
+Let $\bar x$ be the vector of source means by item and $Z=(X-\mathbf 1\bar x^\top)/\sqrt{M}$. Define $u=Z\mathbf 1/N$, the centered vector of source scores on the same scale. Starting from $C=\varnothing$, add the item giving the largest reduction in the profiled ridge objective
+\begin{equation}
+R(C)=\min_{w}\left\{\|u-Z_C w\|_2^2+\lambda\|w\|_2^2\right\}.
+\label{eq:greedy}
+\end{equation}
+This produces one nested ordering, rather than searching for a separate panel at every budget. It selects for prediction of the aggregate, not diversity of item profiles or estimation of a latent trait. A rank-one update computes the incremental gain without forming an $N\times N$ matrix (Appendix~\ref{app:impl}). With no audit, \textbf{Greedy ridge} returns $\overline{\bar x}+(y_C-\bar x_C)^\top(Z_C^\top Z_C+\lambda I)^{-1} Z_C^\top u$.
+
+For an audit, use the same selection rule, but truncate the core at $c<k$. For each item $j\notin C$, train the corresponding source ridge response predictor and apply it to the observed target core:
+\begin{equation}
+ p_j=\operatorname{clip}_{[0,1]}\!\left[\bar x_j+(y_C-\bar x_C)^\top
+ (Z_C^\top Z_C+\lambda I)^{-1}Z_C^\top Z_j\right].
+\label{eq:aux}
+\end{equation}
+Before clipping, averaging these linear predictors over \emph{all} items gives the corresponding score ridge estimate on $C$. The clipped $p_j$ are only auxiliary numbers; we do not clip the resulting score. The audit's expectation does not depend on the auxiliary model being calibrated. In fact, one can replace Eq.~\eqref{eq:aux} by another predictor as long as it is fixed conditional on the source archive and core responses and uses no audit outcomes.
+
+\subsection{Stratified residual audit}
+\label{sec:audit}
+Sort non-core items by source fraction correct and split into four equal-count strata up to rounding. In stratum $h$ draw $m_h$ of its $N_h$ items uniformly without replacement, independently across strata, allocating the $k-c$ draws proportionally to stratum size up to integer rounding. All strata have draws; the core is disjoint from them. This sampling rule does not depend on the target answers. With $A_h$ the sampled indices in $h$, our \textbf{Audited} estimate is
+\begin{equation}
+\widehat\mu_{\mathrm{aud}}=\frac{1}{N}\left[\sum_{j\in C}y_j+\sum_{j\notin C}p_j+
+ \sum_h\frac{N_h}{m_h}\sum_{j\in A_h}(y_j-p_j)\right].
+\label{eq:audit}
+\end{equation}
+If $p_j=0$, Eq.~\eqref{eq:audit} simply combines exact core outcomes and the stratified mean on the tail (\textbf{Core + survey}). If there is no core and $p_j=0$, it gives the ordinary \textbf{Stratified mean} using the entire budget. Core + survey is a sharp control for the value of auxiliary prediction: the core and all the sampled items are identical to those of Audited.
+
+\begin{proposition}
+\label{prop:design}
+For a fixed $y$, source archive and core, suppose $p$ is held fixed before scoring the independent within-stratum simple random samples. Then $\E_A[\widehat\mu_{\mathrm{aud}}]=\mu_y$ and
+\begin{equation}
+ \Var_A(\widehat\mu_{\mathrm{aud}})=\sum_h \left(\frac{N_h}{N}\right)^2
+ \frac{1-m_h/N_h}{m_h}S_{r,h}^2,\qquad r_j=y_j-p_j,
+\label{eq:variance}
+\end{equation}
+where $S_{r,h}^2=(N_h-1)^{-1}\sum_{j\in h}(r_j-\bar r_h)^2$. The variance contribution for a censused stratum is zero. The same formula holds for a difference between two target scores sharing the panel with $r$ replaced by their item-wise residual difference.
+\end{proposition}
+The sample residual means are unbiased for the corresponding finite-stratum means, and the variance follows from the without-replacement covariance (Appendix~\ref{app:proof}). Thus the exact mean squared \emph{score} error is the variance. The relevant gain is reduction in \emph{within-stratum} residual variance, not accuracy of each imputed item. With the same core and audit allocation, residualization reduces variance only if the weighted sum of within-stratum covariances between $y$ and $p$ compensates for the variance of $p$ itself. Against a fully randomized panel, this reduction must also pay for fewer draws. For intuition, if removing the core barely changes stratum weights and sampling fractions are small, spending half the budget on the core roughly doubles the inverse-sample-size multiplier. Constant shifts in $p$ within a stratum cannot pay this cost. Neither unbiased score differences nor lower variance guarantee that signs, ranks or MAE improve.
+
+\section{Evaluation protocol}
+\label{sec:protocol}
+\paragraph{Data and transfer split.} We use the pinned binary matrices assembled by \citet{zhang2025benchmark} from Open LLM Leaderboard and HELM-Lite. The primary protocol uses \NSets{} OpenLLM benchmarks and \OrgTargets{} benchmark--target observations after dropping repeated names only when their response rows are bit-for-bit identical. Use five folds by Hugging Face model-ID namespace, so an uploader namespace occurs either in source or in target for any fit, never both. This is a shift proxy, not base-model genealogy or chronology: forks, instruction variants, and merges can cross namespaces. Take each archived column as one item, not necessarily a distinct semantic question. We repeat using five shuffled row folds on the same OpenLLM data and separately test \NHelm{} HELM-Lite benchmarks (\HelmTargets{} benchmark--target observations) by row splits; the packaged HELM matrices do not have benchmark-specific aligned model-ID sidecars. We keep all-zero rows in the main protocol because their provenance is not resolved by the matrices and repeat OpenLLM Math without them. Table~\ref{tab:support} lists support.
+
+\paragraph{Comparators.} \textbf{Uniform mean} uses simple random sampling without replacement. \textbf{Uniform ridge} uses those very same items and the same aggregate regression as Greedy ridge; it isolates selection from the use of a historical regression. \textbf{Stratified mean}, \textbf{Core + survey}, and \textbf{Greedy ridge} are the matched comparisons in Sec.~\ref{sec:method}. \textbf{AIPW} uses the uniform panel and the Eq.~3 correction of \citet{zhang2025benchmark}, with a target-specific ridge regression of queried answers on the vector of historical outcomes for each item. \textbf{Response anchors} carry over the weighted response-vector clustering idea of \citet{vivek2024anchor,polo2024tiny} using mini-batch $k$-means with binary correctness vectors. \textbf{Score-IRT} uses the same anchor items and replaces cluster weights with a single-ability logistic plug-in using item discrimination and intercept estimated on standardized source scores. This is a CPU-friendly two-parameter response-model comparator, not a reproduction of multidimensional gp-IRT or of shipped tinyBenchmark panels. Full details are in Appendix~\ref{app:impl}.
+
+\paragraph{Matched resources and evaluation unit.} Each score uses exactly $k\in\{16,32,64\}$ distinct target items, a range of \MinPercentQueried\% to \MaxPercentQueried\% of the matrices depending on budget and benchmark. No target text, output probabilities, other target models' answers, or information from another benchmark is used to score a target. The default hybrid uses $c=k/2$. All settings are fixed; we also run $c=k/4,3k/4$ at 32. For each fold we share a panel across its targets (necessary to test a common instrument for ranking), generate 64 independent replicates for randomized panels, and use one fixed instrument for each deterministic method. Replicates represent uncertainty over a single deployed panel, not averaging 64 predictions for a target at deployment. In the replay we fit on full source rows and score with target slices; the evaluator checks unique query counts and uses full target rows only for reference and diagnostics. Item count is a proxy, not a monetary or latency measure. An autonomous LLM agent designed and implemented the study and drafted the report; no LLM was called for fitting, scoring, or generating observations.
+
+\paragraph{Endpoints and uncertainty.} We average absolute and squared errors over replicates and target rows within each benchmark, then over benchmarks with equal weights; RMSE is the root taken \emph{after} aggregation. Scores and errors in the tables are expressed as percentages and pp, respectively. Spearman (midranks) and Kendall $\tau_b$ are computed separately within each fold and draw, then averaged over folds, draws and benchmarks. This avoids comparing targets scored by different fitted instruments. We also compute ordering accuracy separately for pairs with nonzero full-score gap below 1 pp (close) and for pairs with gap at least 1 pp (wide), giving half credit for predicted ties. Correlations are undefined if an input is constant; such cells would be omitted and counted. Structurally empty pair strata would not mean perfect or zero ordering accuracy.
+
+The primary set of contrasts is Audited minus Greedy ridge, Stratified mean, and AIPW at $k=32$, all on identical held-out targets. For model-composition uncertainty, we sample the \NOrg{} namespaces with replacement jointly across benchmarks, retaining all their benchmark rows and newly renormalizing the target mean per benchmark. We report percentile intervals (10,000 replicates) at $1-0.05/3$ per contrast for nominal 95\% family coverage, conditional on fitted folds, the benchmarks, and the panel bank. As a dependence sensitivity we repeat with \NRowIds{} distinct model IDs; draws are not counted as independent models. We also report Monte Carlo SE across independent draw indices for finite-archive paired losses. An absolute 0.5 pp margin was set before scoring: declare a materially worse or better MAE only if the entire interval is beyond the corresponding margin. These are not prospective intervals for new families, benchmarks, or refits with new source data. We treat rank, variance, and sensitivity results as descriptive; the rank MC SE measures panel averaging precision, not model composition uncertainty.
+
+\section{Results}
+\label{sec:results}
+\begin{table}[t]
+\centering
+\caption{Equal-budget results at 32 items, OpenLLM namespace holdout (\NSets{} benchmarks, \OrgTargets{} benchmark--target observations). Errors in pp. Spearman $\rho$, Kendall $\tau_b$, and pair accuracy are averaged within fitted folds. Close/wide support: \ClosePairs{}/\WidePairs{} eligible pairs summed across benchmarks and folds, before repeating panels. This table describes single-panel performance averaged over draws, not the performance of a panel ensemble.}
+\label{tab:main}
+\small\input{generated/main}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Primary paired MAE contrasts (Audited minus reference, pp; positive is worse). Fitted folds and archive items are held fixed. Namespace and row-ID percentile intervals have nominal individual coverage of $1-0.05/3$; comparisons share target rows and use their respective panels. MC SE is over panel draws only.}
+\label{tab:contrasts}
+\small\input{generated/contrasts}
+\end{table}
+
+\paragraph{A useful core for direct prediction, not a useful split of this budget.} On the namespace holdout at 32 items, Audited has \AuditMae{} pp MAE versus \GreedyMae{} for Greedy ridge, \StratMae{} for Stratified mean and \AipwMae{} for AIPW (Table~\ref{tab:main}). All three paired intervals lie above the 0.5 pp margin (Table~\ref{tab:contrasts}), including when resampled by exact model ID. Greedy ridge also has smaller point MAE than Uniform ridge (\UniformRidgeMae{} pp) under the same scoring rule. Selection was therefore not redundant for this ridge estimator on these archives. The half-core policy does not beat even the Uniform mean at this budget. The corresponding ordering of Audited versus Greedy, Stratified, and AIPW is the same at the other tested budgets in Fig.~\ref{fig:tradeoff}a, and under shuffled OpenLLM and HELM-Lite row folds (Appendix~\ref{app:extra}). These other comparisons were not the basis of the materiality test.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{generated/tradeoff.pdf}
+\caption{(a) Selected equal-budget MAEs, OpenLLM namespace holdout, on the same archived targets. (b) Exact design variances averaged over the target rows for each benchmark at 32 items, divided by the corresponding variance of the fully stratified sample (dashed line). The two bars within each benchmark use the \emph{same} learned core and randomly queried tail items. Full-support variances here are evaluation diagnostics, not information used by estimators.}
+\label{fig:tradeoff}
+\end{figure}
+
+\paragraph{Why residualization does not rescue the split.} Against Core + survey, the only difference is Eq.~\eqref{eq:aux}; Audited improves MAE from \CoreSurveyMae{} to \AuditMae{} pp. With the same sampling design, it reduces exact score variance on \OrgVariancesBetter{} of \NSets{} benchmarks; the ratio of benchmark-averaged variances implies a \VarReduceSame\% reduction. However, with half the budget randomized, the variance still exceeds that of Stratified mean on every main benchmark (Fig.~\ref{fig:tradeoff}b), by \VarIncreaseStrat\% on the same macro-variance scale. The quarter-core variant keeps more audit draws and lowers loss relative to the half-core design, but its MAE remains above the no-core stratified point estimate; the three-quarter variant is worse still (Table~\ref{tab:fraction}). The all-core Greedy rule is not the limiting unbiased estimator: it abandons design correction entirely. This separates a gain from prediction on the \emph{same} audit from a net gain after paying for core construction in target queries.
+
+\paragraph{Ranks are not protected by score unbiasedness.} At 32 items, Kendall is \AuditKendall{} for Audited and \GreedyKendall{} for Greedy ridge (paired difference \TauDeltaGreedy{}, MC SE \TauSEGreedy{}), but Greedy orders close pairs correctly only \GreedyClose\% of the time with ties counted half. Audited also loses rank correlation relative to Core + survey despite improving its score variance. Because the panel is shared, ranking depends on the joint errors, not just marginal variances. An exploratory calculation using Eq.~\eqref{eq:variance} on residual \emph{differences} finds Audited/Core + survey average variance ratios of \CloseRatio{} for close pairs and \WideRatio{} for wide pairs. In particular, larger average pair variance does not explain the lower rank correlation here. Variance omits the distribution of signs near zero and the frequency of ties; it is not a surrogate for rank recovery.
+
+\section{Discussion and limitations}
+\label{sec:discussion}
+The core+audit construction guarantees the right score on average over random audits even under arbitrary response shifts on the fixed item population, but it does not promise a precise score at small $k$. On these archives, if the aim is strictly lower score error, the deterministic greedy ridge panel is a strong default among the compared methods. If the design guarantee is the priority, source-difficulty stratified sampling spends more of the budget on coverage and performs better than the tested hybrid. Neither finding establishes a universal ordering. A differently trained item model, an archive with reliably transferable item-wise deviations, a larger audit budget, or a panel designed specifically for residual reduction could change the balance. In particular, the greedy objective reconstructs the aggregate on source rows; it is not an optimizer for Eq.~\eqref{eq:variance}. The allocation grid is limited. A design optimized directly for tail variance on source-validation rows would be a useful follow-up, not a tested method here.
+
+\paragraph{External validity.} Namespaces conflate publisher and lineage; related rows may remain across splits. A post hoc exact bit comparison finds \ProfileMatches{} of \NonzeroTargets{} nonzero benchmark--target observations have a full response profile also present among their sources. This detects neither near-duplicates nor all relationships. We do not claim generalization to chronologically newer models, models far outside the score range, different prompt or generation settings, new populations of items, or non-binary outcomes. The scope is the published binary matrices and their scoring, not all official leaderboard aggregations. In particular, the underlying causes of the all-zero OpenLLM Math rows are not known. Removing them changes the cohort; it does not validate or correct those observations. The study compares particular CPU implementations, not every version of IRT, anchor selection or active acquisition. Uncertainty resampling is conditional, with possible dependence across namespaces and overlapping training sets; it does not repair hidden data contamination or a biased corpus.
+
+\paragraph{Use and misuse.} Reduced test cost can make development-time model screening more accessible. Conversely, publishing a tiny static panel could facilitate optimization to those items, and precise-looking point scores can mislead when differences are smaller than panel uncertainty. Keep independent evaluation items for confirmation, disclose the weights and uncertainty of any screening instrument, avoid using an unvalidated panel for high-stakes comparisons, and run fuller evaluations for near ties or materially new deployment settings. This work releases code and archived-score derivatives, not trained language models or evaluation prompts.
+
+\clearpage
+\bibliographystyle{plainnat}
+\bibliography{references}
+\clearpage
+\appendix
+
+\section{Estimator proof and variance interpretation}
+\label{app:proof}
+Condition on $y$, $C$, $X$ and $p$. In a stratum of size $N_h$ each indicator $I_j=\mathbf{1}\{j\in A_h\}$ has expectation $m_h/N_h$, so $\E_A[(N_h/m_h)\sum_j I_j r_j]=\sum_j r_j$. Adding predictions on the tail and exact outcomes on the core gives $N\mu_y$. For $j\ne \ell$ in the same stratum, $\E I_j I_\ell=m_h(m_h-1)/(N_h(N_h-1))$, and the stratum sample size is fixed. Write $e_j=r_j-\bar r_h$. Then $\sum_j e_j=0$, $\sum_{j\ne\ell}e_j e_\ell=-\sum_j e_j^2$, and
+\[
+\Var\!\left(\frac{1}{m_h}\sum_j I_j r_j\right)=\frac{1}{m_h^2}\!\left(\frac{m_h}{N_h}-\frac{m_h(m_h-1)}{N_h(N_h-1)}\right)\sum_j e_j^2
+=\frac{1-m_h/N_h}{m_h}S_{r,h}^2.
+\]
+Sum the weighted variances across the independent strata. For a pair scored on the same items, subtract the two instances of Eq.~\eqref{eq:audit} and apply the same linear calculation. For the same core and audit, $S_{y-p,h}^2-S_{y,h}^2=S_{p,h}^2-2S_{y,p,h}$, where $S_{y,p,h}$ is the finite-population covariance with denominator $N_h-1$. This explains why a stratum-level constant prediction does not reduce audit variance. In deployment one could estimate the variance by replacing $S_{r,h}^2$ with the sample variance of its audited residuals when $m_h\geq2$; we use exact oracle variances only as retrospective diagnostics. We do not claim normal-approximation coverage from a handful of audit points.
+
+\section{Implementation and artifact trail}
+\label{app:impl}
+\paragraph{Source fitting and sampling.} Use a fixed $\lambda=0.03$ on the source covariance scale for all core and uniform-ridge fits, with an unpenalized intercept. At step $C$, set $P=I-Z_C(Z_C^\top Z_C+\lambda I)^{-1}Z_C^\top$. By block elimination, a candidate column $z_j$ lowers Eq.~\eqref{eq:greedy} by $(z_j^\top P u)^2/(\lambda+z_j^\top P z_j)$. We update the numerator inner product and denominator by the rank-one Schur complement when adding a column, breaking ties by immutable column index. Selecting a length-$k$ ordering takes $O(NMk+Nk^2)$ time and $O(NM+Nk)$ storage with this implementation, rather than materializing an item-by-item similarity matrix. For each fixed $c$ and budget $k$, remove the core, sort the remaining columns by source mean (tie: column index), and split the ordered list into four nearly equal strata. Take the floor of each proportional quota and give remaining draws to the strata with largest remainders (tie: lower stratum index). In this design every stratum receives at least two draws. Uniform draws are nested prefixes of the same length-64 draw between budgets. The seed bank uses NumPy \texttt{SeedSequence} with entropy \texttt{[903729, dataset, protocol, fold, channel, budget]}, where categorical entries use the ordered codebook in \texttt{run.py}; uniform panels use budget key zero. Shuffled row folds use seed 903729. The independent bootstrap runs use seeds 818373 (namespace) and 818372 (row ID).
+
+\paragraph{Comparators.} AIPW fits an intercept and penalizes coefficients with sklearn-equivalent ridge penalty 10 on the unnormalized item-squared-error scale. With panel $S$ and predicted item values $g_j$, the equation evaluated is $\bar y_S+(1-|S|/N)(\bar g_{S^c}-\bar g_S)$. Equivalently this is $\bar y_S+(\bar X_{\mathrm{items}}-\bar X_S)^\top\hat\beta$; we use a dual solve and share the design matrix across target responses. Since the same sample fits and adjusts $g$, this comparison does not assert finite-sample design unbiasedness. Response anchors use mini-batch $k$-means (batch size 1024, 50 max iterations, 3 initializations, no reassignment) on the raw binary column vectors, select a within-cluster representative closest to each fitted centroid, and weight by cluster size. An empty cluster, if present, has weight zero and its closest unselected column fills the query slot. Score-IRT standardizes each source row's full score within fold and uses it as a fixed ability proxy. It fits each item's logistic intercept and nonnegative slope with unit $L_2$ penalties via 24 alternating, step-capped Newton updates. For a target it fits one ability by a Gaussian-penalized likelihood (prior variance 4) via bisection; observed outcomes and predicted probabilities for unobserved items then enter the item mean. These choices and query budgets apply identically across datasets. All compared estimators are scored as returned, without a last-stage range clip.
+
+\paragraph{Version, resources, and provenance.} Data and source-ID sidecars are from commit \texttt{55faff496947789f94e6b5908c77cbc3e84f81ad}; the supplied repository distributes the files under MIT (notice in the bundle). We acquire only the pinned binary matrices and sidecars with checksum verification, not item text or gated response details. The code bundle documents exact package versions and commands, including the artifact map. The primary and sensitivity fits completed \FittedFolds{} fold shards in \FitSeconds{} s elapsed using four single-thread-limited workers on an Intel Xeon Gold 6230 host; the sum of worker process CPU time over shards was \FitCPU{} s. The largest reported per-worker RSS high-water mark was \FitRSS{} MiB (not total job peak). Reduction took \ReduceSeconds{} s elapsed and reached \ReduceRSS{} MiB RSS. The two-fold development slice used \DevSeconds{} s elapsed and was not scored in the final support. Data access, drafting, verification, and compilation are not included in these stage timings; the logs and instructions distinguish recorded and unmetered work. No GPU or model inference was needed.
+
+\section{Additional results and support}
+\label{app:extra}
+\begin{table}[ht]
+\centering
+\caption{Matrix support. Zero is the number of all-zero retained model rows. Groups are namespaces for OpenLLM and are not available for HELM-Lite. Test/fold is a range, not an independent sample count.}
+\label{tab:support}
+\small\setlength{\tabcolsep}{4pt}\input{generated/support}
+\end{table}
+
+\begin{table}[ht]
+\centering
+\caption{Per-benchmark MAE in pp at 32 items, for selected methods. The upper seven rows use the OpenLLM namespace split and the lower six use HELM-Lite row splits.}
+\label{tab:per-benchmark}
+\small\setlength{\tabcolsep}{3.5pt}\input{generated/per_benchmark}
+\end{table}
+
+\clearpage
+\subsection{Budget, cohort, and allocation sensitivity}
+The primary OpenLLM Math cohort retains \ZeroRows{} all-zero rows; the sensitivity has \MathNonzero{} rows. Audited minus Greedy ridge at 32 items on this benchmark changes from \MathDiffAll{} to \MathDiffNoZero{} pp. This is a difference of two cohort-specific contrasts, not a causal effect of zero rows. Across the exported datasets, folds, methods, budgets and repeats, the number of undefined rank-correlation cells is \UndefinedAll{}.
+
+\begin{table}[ht]
+\centering
+\caption{Sensitivity across selected methods and splits, macro MAE in pp. The nonzero sensitivity changes only the OpenLLM Math cohort and its group folds. It is not paired with the all-row Math fit.}
+\label{tab:sensitivity}
+\small\input{generated/sensitivity}
+\end{table}
+
+\begin{table}[ht]
+\centering
+\caption{Allocation sensitivity, OpenLLM namespace holdout, 32 items. Design RMSE is the square root of exact design MSE averaged over rows within benchmark and then across benchmarks, in pp; it is not available as a design-unbiased variance formula for deterministic Greedy ridge.}
+\label{tab:fraction}
+\small\input{generated/fraction}
+\end{table}
+
+\clearpage
+\input{checklist}
+\end{document}

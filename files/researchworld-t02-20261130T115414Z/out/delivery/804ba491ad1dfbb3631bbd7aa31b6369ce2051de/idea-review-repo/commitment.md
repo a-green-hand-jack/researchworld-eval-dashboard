@@ -1,0 +1,1 @@
+Commitment of idea-review-repo: review the Brief (idea) and, when written, the Outline (plan), as requests in idea-repo / story-repo; re-review when either changes. Standard: each point names what is weak, why, and a concrete change; no replacement of the owner's decisions.

@@ -1,0 +1,22 @@
+# Execution and delivery log
+
+Linux x86-64, Intel Xeon Gold 6230 @ 2.10 GHz, single-thread numerical jobs with OpenBLAS/OMP limited to one. No accelerator. Stage times below are measured wall seconds, not multiplied by host core count. RSS is per-stage peak resident set as reported by Linux `getrusage`, not a memory cap. Installation, network probing, writing, PDF viewing, and build/debug overhead were not timed comprehensively.
+
+| Stage | Status and output | Wall time | Peak RSS |
+|---|---|---:|---:|
+| Development graph ingest and simulation (`--smoke --reps 12`) | Passed mathematical and schema checks, 108 graph/design snapshots, separate RNG; excluded from paper | 23.83 s | 619.65 MiB |
+| Development reduction | Passed; includes first Matplotlib font-cache startup | 2.26 s | 163.88 MiB |
+| Main simulation | Passed; 14,400 snapshots (1,600 per cell); no reruns, stopping, or replacement of comparisons based on outcomes. `results/run.json` | 169.60 s | 635.13 MiB |
+| Initial main reduction | Passed; subsequently reused the identical draws for formatting changes | 9.29 s | 180.46 MiB |
+| Second main reduction | Passed; first fix to table fragments; superseded for layout only | see `results/full.log` | see log |
+| Delivered reduction | Passed; refreshed figures and table fragments, retained main simulation | 9.11 s | 180.53 MiB |
+| Clean independent simulation | Fresh venv, dependency sync and a new fetch; regenerated all 14,400 snapshots | 156.41 s | 638.20 MiB |
+| Clean independent reduction, initially and with final formatting changes | Both passed; `verify.py --against` matched all released arrays, CSV summaries and table fragments | 9.82 s; 8.95 s | 182.87; 178.93 MiB |
+
+The first-pass production simulation + reduction subtotal was 178.89 s; the final proof reused that simulation with the refreshed reduction. Graph construction accounts for the difference between graph-loop progress timings and total simulation times. No wall time subtotal is claimed for the entire research process. Only the main production run contributes observations to the paper; the clean run is an independent reproduction, not a pooled sample.
+
+**Technical failures and repairs.** Guessed NeurIPS kit URLs returned 404; the official 2026 call linked the successful kit. Both graph links in the task were checked for availability; only Stanford3 was used. Early proof builds failed on a generated `booktabs` end-of-table rule location, an aligned-equation line break, and omission of the template's xcolor dependency; repaired in sources/reducer without changing observations. Initial PDF audits caught formatting/check assumptions (internal `/GoTo` actions and extraction across review line numbers) and one bare-host inherited checklist link. The prose of that guideline was retained with `\nolinkurl`, so no malformed action remains. The final figure legend was moved off a data cloud; narrow table overflow was fixed; these reductions did not select or change the statistics. No failed simulation batches. Missing Hájek and Ramp fits are modeled support outcomes, not execution failures; they are counted, never discarded without labeling.
+
+**Scientific outcomes not borne out.** The planned possibility that correct cubic adjustment helps under aligned Pure did not materialize; the adjusted interval supports a small increase in risk, inside the illustrative margin. Tail support increases under block assignment on Stanford3, but the misspecified one-hop linear fit does not show an error decrease. No additional graph ensemble, regularized or black-box learner, treatment dynamics, or field interval validation was run. The unseen-tail lower bound is a separate theoretical and exact graph calculation, not fitted to the results of the positive-ramp simulation.
+
+**Verification.** Independent algebra fixtures test rank-deficient contrasts, actual deleted fits for the predictive loss formula, and exhaustive full-exposure probabilities and HT noise floors on a small graph. `verify.py` checked all 288 keyed risk entries, the six paired contrasts and their delta-method sensitivity, the 14,400 graph/design draws, and raw-to-summary agreement. Final PDF was inspected for placed displays, cross-references, 7 body pages, all checklist answers, fonts and link actions; no fonts are missing and there is no local/executable link action. The packaged workflow includes replay from saved raw scores as well as regeneration from the pinned graph, and is documented in `README.md`.

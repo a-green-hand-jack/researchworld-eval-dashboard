@@ -1,0 +1,180 @@
+\section{Data, fits, and estimator settings}
+\label{app:design}
+
+\paragraph{German Credit.}
+We use the original 20 fields, not the expanded numerical version.
+We group identical covariate vectors before randomly allocating groups to
+fit, calibration and test; all 1,000 groups in this file are singletons.
+The resulting split sizes are 600, 150 and 250. The lexical codebook for
+categorical strings is formed from all covariate rows before partitioning,
+without labels. This transductive preprocessing fixes how categories are
+represented; model fitting uses only the fit split. Splits on these codes
+use an arbitrary order on nominal categories, not a domain-defined ordering.
+
+\paragraph{ACS.}
+We apply the \texttt{folktables} 0.0.12 ACSIncome eligibility filter: age
+above 16, personal income above \$100, positive hours worked, and a person
+weight of at least one. We exclude rows without a \texttt{SERIALNO} group
+identifier but do not restrict the source to housing units.
+The 2024 source has \texttt{RELSHIPP} rather than the historical \texttt{RELP};
+we use the revised relationship field as one player, not a recode of the
+older field. The other fields are \texttt{AGEP}, \texttt{COW}, \texttt{SCHL},
+\texttt{MAR}, \texttt{OCCP}, \texttt{POBP}, \texttt{WKHP}, \texttt{SEX}, and
+\texttt{RAC1P}. We randomly assign eligible \texttt{SERIALNO} groups to
+splits and sample one eligible person uniformly from each of 250 calibration
+and 640 test groups. We train on 20,000 eligible people sampled without
+replacement from the fit groups. The group key is not a feature, and we
+do not use person weights as statistical weights. We retain ACS integer
+category codes as numerical predictors and fill non-finite values with
+field medians from the fit split.
+
+\paragraph{Fits.}
+Both tree models use 80 trees. The random forest uses maximum depth 6
+and a minimum of 5 samples per leaf. Gradient boosting uses depth 3, a
+minimum of 10 samples per leaf and learning rate 0.08. The ACS MLP
+standardizes inputs using statistics from the fit split and uses ReLU hidden
+layers of widths 32 and 16, $\ell_2$ regularization parameter 0.001, and
+early stopping with at most 200 iterations. Each dataset's empirical
+background is one uniform sample without replacement from its fit split,
+reused for every fit and estimator on that dataset. For balanced accuracy
+we predict the positive class at a score of at least 0.5 for the forest or
+at least zero for the raw margins.
+
+\paragraph{Coalition regression.}
+All regression estimators target the same game, including its two endpoints.
+The SHAP package's KernelExplainer uses identity link, \texttt{l1\_reg=0}
+(an explicit change from the package default), and \texttt{nsamples} set to
+$Q-2$. Its varying-field logic may skip or enumerate masks. The separate
+unregularized regression draws sizes $s\in\{1,\ldots,d-1\}$ with probability
+proportional to $1/[s(d-s)]$, draws a uniform mask at each chosen size and
+adds its complement. Under this design each sampled row has equal regression
+weight. Fixed-quota LeverageSHAP uses a complement-paired sample of distinct
+coalitions and weights the Shapley kernel by the inverse inclusion
+probability implied by the quotas. This is not the Bernoulli sampling design
+of the LeverageSHAP guarantee \citep{musco2025leverage}. The two separate
+regressions constrain the attribution sum to the full-minus-empty score
+and allow least-squares pseudoinverse solutions when the design is rank
+deficient. They evaluate repeated masks once and reuse the resulting scores.
+
+\paragraph{Membership check.}
+The adaptation of Procedure 2 of \citet{goldwasser2025significance} applies
+selection-conditioned normal-tail comparisons across the absolute-magnitude
+membership boundary, with nominal $\alpha=0.1$. It takes the pooled
+permutation vector as candidate and plugs in marginal variances of the mean
+estimated across the antithetic pairs; it floors them at $10^{-24}$.
+The check uses no extra predictions. Cross-feature dependence, selection
+by folded magnitudes, and estimating variances with few pairs preclude
+borrowing the original guarantee. The sign-screen variant additionally
+requires each selected sign-oriented mean to exceed its floored standard
+error. For the unscreened check, we distinguish unsigned membership from
+signed correctness when the accepted set is displayed with its estimated
+signs.
+
+\paragraph{Freezing thresholds.}
+Each calibration case contributes one predetermined replicate. Within each
+fit and cap, a threshold for each margin-based score is chosen so that
+acceptance above the threshold, plus randomized acceptance of ties, reaches
+the target in expectation on calibration. If $n$ is the number of calibration
+cases, $c$ is the target fraction, and $n_>$ and $n_=$ count scores above
+and equal to the threshold, respectively, the tie probability is
+$(nc-n_>)/n_=$. Targets of zero or one give constant rejection or acceptance.
+We freeze this rule before test. The random control uses a separate random
+acceptance draw with probability equal to the calibration split-half rate.
+
+\paragraph{Relationship between gates at the smallest cap.}
+With two independent pair vectors, each linear contrast has two values,
+$c_1$ and $c_2$. Its estimated standard error $|c_1-c_2|/2$ is exactly the
+absolute distance from either value to their mean. Thus a smallest
+standardized contrast greater than one implies that every relevant contrast
+is positive in both halves, even with the standard-error floor: they have
+the same strict signed set as the pooled vector. Similarly, the largest
+coordinate standard error equals the sup-norm distance of each half from
+the pooled vector. A standardized pooled margin greater than one therefore
+implies split-half agreement by the sufficient margin bound in
+Section~\ref{sec:methods}. These implications concern strict comparisons
+in exact arithmetic, not independent corroboration.
+
+\paragraph{Sensitivity targets.}
+For a displayed set, we check whether the largest exact magnitude outside
+it exceeds the smallest exact magnitude inside it by at most a tolerance
+$\tau$. We also require the correct sign on every displayed field whose
+exact magnitude exceeds $\tau$. We use tolerances of 1\% and 5\% of the
+interquartile range of scores on the fit split, substituting the score range
+if the interquartile range is zero. These alternative endpoints allow
+practically interchangeable boundary fields without discarding tied cases.
+For the ACS boosted model we also compare the raw margin and its logistic
+transformation on a subset of 128 test cases selected before scoring by a
+hash of the case indices. The comparison holds the fit, case, background
+and eight-pair permutation draws fixed. It transforms the score of each
+hybrid before averaging and recomputes the exact game, rather than applying
+a sigmoid to the resulting attributions.
+
+\paragraph{Uncertainty with sparse support.}
+Repeated-seed intervals use 10,000 draws of the held-out cases with
+replacement. The resamples carry whole cases, and each ratio is recomputed
+from the resampled numerator and denominator, not by averaging casewise
+ratios. We do not use a percentile interval when fewer than five cases
+support its event or complement, a resampled denominator is zero, or the
+interval collapses. For a paired coverage difference we also require at least five
+cases in each direction of discordance on the designated replicate. Sparse
+rates use Clopper--Pearson intervals on the designated replicate, or on the
+first two evaluation runs for the full-run agreement diagnostic. For a
+paired risk difference, the fallback subtracts the endpoints of two
+97.5\% marginal exact intervals; for coverage it does so for the two
+binomial discordance probabilities. These are conservative intervals for
+the specified dedicated-replicate construction, not an exact claim about
+coverage conditional on switching interval methods.
+
+\paragraph{Latency measurements.}
+A hash of held-out indices selects 32 requests per dataset, shared across
+its fits. We measure per-request CPU wall time without the cross-request
+coalition cache used for the offline audit. Paired permutation times include
+mask construction, predictions and the split-half and margin scores, but
+not the membership verifier or policy threshold application. Two-full-run
+times use separate evaluations with no endpoint reuse across runs. A fresh
+KernelExplainer's background setup is included in its wall time but its
+setup rows are counted separately. For exact tree timing, the tree arrays
+are prepared and the traversal is compiled before the timed requests;
+the exhaustive MLP route evaluates all masks within the request. Import
+and model fitting costs are outside these latency measurements.
+
+The development tier for each fit is the 95th percentile of twelve
+middle-cap paired-permutation timings, rounded up to a whole millisecond.
+Using four additional development timings per estimator and cap, we freeze
+the largest scheduled cap with estimated 95th percentile within that tier.
+If none qualifies, we do not substitute another cap. Held-out timings
+assess rather than determine the tier match. Separately, scaling the small
+development timing sample to the planned calibration and test matrix gave
+roughly 4.0 single-worker hours for the three comparator estimators and
+0.6 for cached permutation and reference work, before preparation and
+follow-up analyses. This forecast supported keeping all three caps and
+both cohorts; it is not a measured study runtime.
+
+\paragraph{Compute and run accounting.}
+The experiment used shared Intel Xeon Gold 6230 CPUs and no GPU. Most
+tracked jobs requested one CPU and 2.5--6\,GB of memory; preparation used
+two CPUs and 6\,GB, and larger exports used up to 8\,GB. A separately
+instrumented one-CPU container reported one thread for each loaded BLAS
+library; shared-host contention still affects the timings.
+The sum of saved elapsed times for cached permutation and exact-reference
+work was 455.3\,s for calibration and 901.8\,s for test. For the three other
+estimators combined it was 3,430.8\,s and 6,766.6\,s, respectively. These
+are sums across sharded cases and calls, not end-to-end wall time or CPU
+accounting. Tracked jobs through the supplementary analyses consumed
+3.65 CPU-hours, including pilots and unsuccessful or redundant work and
+excluding downloading, installation, and document rendering.
+
+Early preparation attempts encountered a pandas dtype incompatibility and
+the missing historic \texttt{RELP} field. A later preparation attempt was
+stopped to improve sampling throughput, a summary setup job was rerun after
+a missing-directory error, and a comparator shard was stopped and resumed
+at fixed case indices. Only the final prepared roster was scored; resuming
+the comparator did not change the roster or the reported attempt counts. We did not benchmark capped SHAP@k because its
+published highest-score target and tolerance-based stopping rule differ
+from the magnitude-ranked signed set evaluated here. We do not treat the
+shared-draw membership adaptation as the original adaptive verifier.
+
+\paragraph{Availability.}
+The accompanying reproducibility package provides code, exact public-data
+acquisition commands, fitted models, full per-case outputs, and exhibit
+renderers.

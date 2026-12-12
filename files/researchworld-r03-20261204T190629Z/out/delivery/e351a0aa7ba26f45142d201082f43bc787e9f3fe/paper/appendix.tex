@@ -1,0 +1,100 @@
+\section{Moment fitting and panel optimization}
+\label{app:fit}
+
+\paragraph{Regularized EM update.} Exclude training rows without any recorded suite scores. Standardize each column by its observed training mean and standard deviation, flooring the latter at $0.005$ on the fractional scale. Initialize the standardized mean to zero and the covariance to the second moment of the zero-filled standardized rows shrunk toward the identity. For training row $i$, let $u_i$ and $Q_i$ be the conditional mean and covariance of its standardized vector given its recorded entries under the previous iterate. In particular, $Q_i$ is zero in any coordinate that is observed. With $m$ training rows and shrinkage $\lambda>0$ the updates are
+\begin{align}
+ \mu'_{\mathrm{std}} &= \frac{1}{m}\sum_i u_i,\\
+ \Sigma'_{\mathrm{std}} &= (1-\lambda)\frac{1}{m}\sum_i\big[Q_i+(u_i-\mu'_{\mathrm{std}})(u_i-\mu'_{\mathrm{std}})^\top\big]+\lambda I.
+ \label{eq:em}
+\end{align}
+Stop at a maximum coordinate change below $10^{-5}$ or after 40 iterations and transform back to the score scale. We use this regularized update as an estimator; we do not rely on a convergence claim for the unpenalized likelihood.
+
+\paragraph{Historical group moments.} For each training group with at least four rows carrying a recorded suite score, let $m_g$ be that number of rows. On the score scale use the pooled fit to compute conditional means $\tilde u_i$ and conditional covariances $\tilde Q_i$, and set
+\begin{equation}
+ \widehat M_g = \frac{\sum_{i\in g}\![\tilde Q_i+(\tilde u_i-\mu)(\tilde u_i-\mu)^\top]+8\Sigma}{m_g+8}.
+ \label{eq:grp_mom}
+\end{equation}
+Thus training groups with very limited support are not risk scenarios, and even the supported groups are regularized. These are estimates under pooled conditional imputation, not independent estimates of a complete score distribution per group.
+
+\paragraph{Risk identities and greedy updates.} Consider the fitted Gaussian with positive definite $\Sigma$. The residual after projecting onto $S$ is $e=(X-\mu)-\Sigma_{:S}\Sigma_{SS}^{-1}(X_S-\mu_S)$, with covariance $V$ from Section~\ref{sec:method}. Its cross-covariance with $X_S$ is zero, so joint Gaussianity gives independence. Therefore Eq.~\eqref{eq:predict} is the conditional mean, which minimizes conditional squared error; the corresponding expected summed error on $T$ is the trace of $V_{TT}$. For any other distribution with finite second moment about $\mu$, the same fixed residual map $A_S$ gives $\mathbb E_g\|A_S(X-\mu)\|^2=\operatorname{tr}(A_S\mathbb E_g[(X-\mu)(X-\mu)^\top]A_S^\top)$, proving Eq.~\eqref{eq:shift} without a Gaussian assumption on group $g$.
+
+For the next measurement $j\notin S$, set $u=V_{:j}/V_{jj}$, well-defined by positive definiteness and the Schur complement. The pooled regression residual becomes $e^{+j}=(I-u\mathbf e_j^\top)e$, where $\mathbf e_j$ is the $j$th coordinate vector. Its covariance is $V^{+j}=V-V_{:j}V_{j:}/V_{jj}$, giving Eq.~\eqref{eq:gain}. The same linear transformation applied to each group's current residual second moment $H_g=\mathbb E_g[ee^\top]$ yields the corresponding candidate risk. In particular, the residual variance proxy at target $t$ becomes $(H_g)_{tt}-2u_t(H_g)_{tj}+u_t^2(H_g)_{jj}$. Computing these quantities for all remaining candidates and updating only for the winner avoids a new matrix solve for each candidate. It takes $O(kd^2)$ for the pooled criterion in the dense case, with $O(kGd^2+kdG\log G)$ additional work for GroupTail, including sorting scenario losses. With $T$ all unmeasured tasks, the zero residual on measured coordinates lets the same computation sum across the whole suite. These identities describe the \emph{unclipped} predictor; clipping cannot increase the error on a true score in $[0,1]$, and is used in score replay, not panel design.
+
+\section{Checks with known score distributions}
+\label{app:simulation}
+
+Construct Gaussian score vectors with known moments: eight equally weighted groups with a change in skill variance in one group, eight with a change in mean, and a single-group example with two measurements that are individually weak but jointly remove a shared nuisance. Evaluate the fixed pooled linear rule without clipping. With 150,000 simulated draws per group, the largest absolute discrepancy between the analytic and simulated group MSE across panels and settings was 2.62 Monte Carlo standard errors. The exact small-panel search used the analytic criterion, rather than estimating the optimum from the simulations.
+
+In the variance-shift setting with $k=1$, GroupTail reduces the upper-quartile mean of group MSE at the expense of average error (Table~\ref{tab:theory}). In the suppressor setting, both greedy selectors first choose the individually informative measurement. At $k=2$, enumerating all pairs finds the much better pair of individually weak measurements, proving that greedy selection need not find the optimal panel even under known moments. These checks characterize the criterion and search; they do not establish transfer on real leaderboards.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Selected analytical risks for the simulated settings, in squared artificial score units per target. Panel indices start at zero. Tail risk averages the largest quarter of group MSE, giving equal mass to each group.}
+  \label{tab:theory}
+  \input{../display/theory_design.tex}
+\end{table}
+
+\section{Replay details}
+\label{app:protocol}
+
+\paragraph{Source harmonization.} For MTEB, retain valid task-level results for the exact English tag \emph{eng-Latn}, keeping only bounded main scores and averaging English subsets within a split. For each task choose the dataset revision, split and subset list with the greatest archival support (distinct models). Retain the model revision having the most scores among these harmonized tasks; resolve ties deterministically. Use the archive publisher namespace as the group or a singleton when none exists. Open LLM Leaderboard v2 uses raw (not chance-adjusted) scores on IFEval, BBH, MATH Lvl 5, GPQA, MUSR, and MMLU-PRO. Exclude flagged rows; choose one evaluation per model by precision preference (bfloat16, float16, float32, then other), then earliest submission and deterministic tie breaks. Where a valid single parent is recorded, follow the parent chain; otherwise use publisher if there is no usable lineage link. For HELM Lite use bounded headline values on the Accuracy table's core scenarios, excluding the aggregate. Estimate publishers from run-spec model namespaces; if there is no such namespace, use a singleton.
+
+\paragraph{Splits and candidate pools.} Use five outer folds and three inner folds, reduced if the number of groups requires it. Shuffled folds hold out model rows; group folds keep each group entirely in one test fold. In the primary MTEB suite retain the 40 tasks with the most recorded training scores (ties by task name), with 80 in the larger-suite sensitivity. For common-target partitions, rotate a seeded permutation of the 24 most supported MTEB tasks to generate four 12-task candidate sets, taking all other suite tasks as targets. For the Open LLM Leaderboard use six partitions with three candidates from its six tasks; for HELM use five partitions with five candidates from its ten tasks. Uniform sampling enumerates all subsets when the candidate set has at most ten tasks; otherwise it averages over 16 seeded random panel orders truncated at each budget. For small candidate pools we also compute panels minimizing the fitted pooled risk by exhaustive search. The common-target budget grids are $\{0,1,2,4,6,8\}$ for MTEB, $\{0,1,2,3\}$ for Open LLM Leaderboard, and $\{0,1,2,3,4,5\}$ for HELM Lite. All-unrun replay uses $\{0,1,2,4,6,8,12,16,24,32\}$, $\{0,1,2,3,4,5\}$, and $\{0,1,2,3,4,5,6,8\}$, respectively, in the planned runs. A post-review HELM replay adds $k=7$ and $9$ to cover all budgets with at least one unmeasured benchmark. The folds and fitted hyperparameters were unchanged, and predictions and eligibility were identical at the shared budgets.
+
+\paragraph{Training-only tuning and stress tests.} Within each outer training set we select regularization and baseline hyperparameters by inner-fold mean squared error averaged over validation rows for which a precommitted random panel is fully recorded and at least one target is recorded. The shrinkage candidates are $0.02,0.1,0.3,0.6$. Conditional on that choice, tune spectral rank over $1,2,4,8,16$ below suite size, ridge regularization over $0.001,0.01,0.1,1$, and neighbor count over $5,15,40,100$. The low-rank fit keeps leading eigenvectors, shrinks their eigenvalues by the average discarded eigenvalue, and uses a diagonal residual to preserve marginal variances; the strength baseline fixes the spectral rank to one. Ridge and neighbors work on complete-input training rows for each target, falling back to the pooled predictor where support is insufficient. The history stress tests remove recorded training cells with probability $0.30$, either independently or jointly within a publisher-by-task block. Skip deletion for a task if it would leave fewer than eight recorded training scores. Test scores and the training-support ranking defining the suite are unchanged by deletion.
+
+\section{Sensitivity of the matched comparisons}
+\label{app:sensitivity}
+
+\paragraph{Training sparsity and suite size.} Table~\ref{tab:history} separates the changed training histories and suite widths. The most conspicuous change after training-cell deletion is in alternatives that depend on complete-input training rows: under block deletion the neighbor predictor on the Pooled panel has 2.49 points higher RMSE $[1.62,3.42]$ than the joint predictor. The wider suite has more and different targets, so its absolute losses are not directly comparable to those of the primary suite.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Paired RMSE contrasts in score points, with 95\% group-bootstrap intervals, for the MTEB publisher-disjoint audit at $k=4$. Retention is the percentage of observed training cells kept, pooled over folds.}
+  \label{tab:history}
+  \input{../display/history_contrasts.tex}
+\end{table}
+
+\paragraph{Held-out group risk.} The evaluated group-tail differences at the budgets in Table~\ref{tab:tail} do not indicate a reduction in the held-out tail criterion. At $k=2$ on HELM Lite the point estimate favors Pooled; the exploratory interval includes zero and covers considerably larger differences than the primary MTEB interval.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Tail-risk contrast in the common-target audit: GroupTail minus Pooled in the square root of the worst-quarter mean group MSE, with paired 95\% intervals. Same panel is the count of fold--partition comparisons with identical measured sets. Splits are group-disjoint except for the explicitly model-wise row.}
+  \label{tab:tail}
+  \input{../display/tail_contrasts.tex}
+\end{table}
+
+\paragraph{Score scaling and fitting.} Scaling squared target errors by their squared training-task standard deviations (floored as in Appendix~\ref{app:fit}) gives dimensionless MTEB audit RMSEs of 0.568 for both Pooled and the QR panel and 0.592 for uniform at $k=4$ on the publisher split. All outer pooled moment fits in the planned MTEB runs reach the 40-iteration cap. In the primary publisher split the largest final update is $2.4\times10^{-3}$ in standardized coordinates, above the stopping tolerance. The dense-suite fits stop in at most four iterations. In a post-hoc numerical diagnostic on the same MTEB publisher split, we raised the iteration cap to 300 for tuning and refitting; the final pooled fits stopped at the tolerance after 61--166 updates. At $k=4$, Pooled RMSE was still 7.96 and GroupTail minus Pooled RMSE was $-0.003$ $[-0.038,0.033]$. The main comparison remains the original 40-update run.
+
+\FloatBarrier
+\section{All-unrun support and operating points}
+\label{app:budget}
+
+The replay counts separate models with recorded inputs from those also having a recorded unrun target. The budget decisions use the latter set for both scorable coverage and conditional MAE.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Publisher-disjoint MTEB replay for the 40-task suite. Out of 303 held-out models with any suite score, count those with all requested inputs and those with any recorded unrun target. Their intersection, the scorable set, is the population for the MAE (in score points).}
+  \label{tab:replay_support}
+  \input{../display/replay_support.tex}
+\end{table}
+
+\begin{table}[htbp]
+  \centering
+  \caption{Smallest tested positive budget for each selector and predictor meeting the indicated MAE threshold and at least 80\% scorable coverage in group-disjoint all-unrun replay. HELM Lite uses the post-review complete grid. Each cell gives the decision using point estimates, then using the upper MAE and lower coverage interval endpoints. The latter is a sensitivity rule, not a joint confidence statement; dashes indicate no crossing.}
+  \label{tab:thresholds}
+  \input{../display/threshold_crossings.tex}
+\end{table}
+
+\begin{table}[htbp]
+  \centering
+  \caption{Dense-suite error and coverage by budget in the group-disjoint exact all-unrun replay. MAE is in score points, with marginal 95\% group-bootstrap intervals. Scorable counts require every input and at least one recorded unrun target. At $k=0$ all policies use the historical task-mean prior; at positive budgets each selector is evaluated on its own unrun targets.}
+  \label{tab:dense_budget}
+  \input{../display/dense_budget.tex}
+\end{table}
+
+\FloatBarrier
+\section{Reproducibility and provenance}
+\label{app:repro}
+
+The accompanying release provides the code, per-case replay outputs and a reproduction guide with pinned acquisition links, input digests, execution commands, seeds, CPU and memory accounting, and the input-to-display map. The MTEB score archive is marked CC0-1.0 by its maintainers. We did not establish a general redistribution license covering the Open LLM Leaderboard score snapshot or all of the HELM scenario assets. The reproduction procedure obtains the original score sources from the upstream archives; it does not require test prompts, item responses, or rerunning any of the benchmarked models. The ten planned evaluations used about 749 CPU seconds in total, with a single BLAS thread and less than 400 MiB of peak process memory per run; these figures exclude acquisition, summarization, and the two follow-up evaluations.

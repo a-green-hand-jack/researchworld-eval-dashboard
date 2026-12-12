@@ -1,0 +1,131 @@
+\documentclass{article}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath,amssymb}
+\usepackage{url}
+\usepackage{hyperref}
+\usepackage{icml2026}
+\icmltitlerunning{Reliability at a Fixed Budget: Auditing Permutation SHAP}
+\input{generated/numbers.tex}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\Phih}{\widehat\phi}
+\newcommand{\one}{\mathbf{1}}
+\begin{document}
+\twocolumn[
+\icmltitle{Reliability at a Fixed Budget: Auditing Permutation SHAP\texorpdfstring{\\}{} Against Exact Attributions}
+\icmlsetsymbol{equal}{*}
+\begin{icmlauthorlist}
+\icmlauthor{Anonymous Authors}{anon}
+\end{icmlauthorlist}
+\icmlaffiliation{anon}{Anonymous Institution}
+\icmlkeywords{SHAP, reliability, tabular classification, permutation sampling, explanation audits}
+\vskip 0.3in
+]
+\printAffiliationsAndNotice{}
+
+\begin{abstract}
+A single run of a randomized SHAP explainer may be used to report the reasons for a tabular prediction. Repeatability and fidelity to the intended attribution are not the same. We hold the fitted classifier, input, and finite background fixed and compare permutation SHAP to exact probability-scale Shapley values. Across logistic regression and random forests on three public datasets, we measure whether a run recovers the exact signed top three and incurs at most 20\% relative $L_1$ error. \input{abstract_results.tex}
+The audit concerns numerical fidelity to a declared game, not causal validity or the suitability of an explanation for an adverse decision.
+\end{abstract}
+
+\section{Introduction}
+Suppose a credit scoring system reports three features as the strongest reasons for its prediction, alongside a vector of signed contributions. If each contribution comes from a randomized, budget-limited calculation, another seed can change which reasons are quoted, their direction, or their stated magnitude. It can also return the same reasons while both reports are inaccurate. The relevant comparison is not only to another realization of the algorithm but to the attribution the algorithm was intended to compute.
+
+We ask how often \emph{one} run is adequate for an explicit report: identify the three largest-magnitude contributions with their signs, and recover the vector to within a specified error. This is narrower than deciding whether SHAP is an appropriate explanation of a decision. We freeze the model and the finite background that defines missingness, and audit only randomness from coalition paths. Neither stability across models nor stability to changes in the background establishes this numerical reliability, and neither is studied here.
+
+Our contributions are (i) an exact-reference, budget-accounted audit of a combined signed-list and magnitude criterion; (ii) a test of how often two-run signed-list agreement would release an inaccurate first report, together with an equal-cost pooling alternative that does not abstain; and (iii) a same-path-budget comparison of independent versus reverse-paired sampling, with a diagnostic for nearly tied reasons. Unlike a new attribution algorithm, these are tests of when an approximate report should or should not be relied on \emph{for a particular attribution target}. We provide raw seed-level paired outcomes so the reporting threshold can be changed without rerunning predictions.
+
+\section{Related work}
+\citet{lundberg2017} connect additive model explanations to Shapley values and propose Kernel SHAP. The choice of how to integrate over hidden coordinates changes the estimand \citep{chen2020}; we use a fixed empirical marginal background. \citet{yuan2023} vary the background set when explaining neural networks, a distinct source of instability that we suppress. \citet{krishna2024} compare different post-hoc explanations and motivate evaluating top-feature and sign agreement; we use an exact within-game target and estimate error \emph{among} two-seed agreements.
+
+For numerical estimation, \citet{mitchell2022} already analyze reverse-paired permutations and compare convergence by numerical Shapley error, including exact-reference evaluations. \citet{covert2021} use complementary subsets for regression-based KernelSHAP, with uncertainty estimates and convergence checks. \citet{musco2025} give guarantees for a leverage-score variant of Kernel SHAP. We neither introduce the reverse sampler nor claim it beats regression-based or other samplers. Our contrast is the \emph{probability of getting a report right} under explicit list and vector tolerances, and whether rerun consensus screens failures at deployment-scale budgets. Unbiasedness and convergence alone do not answer those questions.
+
+\section{Method}
+\subsection{A fixed empirical game}
+For an original $p$-field input $x$, positive-class probability $f$ and background rows $z_b$ from training, define
+\begin{equation}
+ v_x(S) = \frac{1}{L}\sum_{b=1}^{L} f(x_S,z_{b,-S}),\qquad S\subseteq[p].
+ \label{eq:game}
+\end{equation}
+Here $L=16$ and a categorical field changes as a whole; dummies are not separate players. For each hybrid, all absent fields come from the same reference row. Hybrid records need not be realistic. The exact $\phi_j$ is the mean, over all uniform permutations $\pi$, of $D_j(\pi)=v_x(S_j(\pi)\cup\{j\})-v_x(S_j(\pi))$, with $S_j(\pi)$ the predecessors of $j$. All references and estimates are on the probability scale, not logits or labels.
+
+\paragraph{Exact controls.} We enumerate all $2^p$ coalitions for logistic regression: logit contributions of fields are additive, but the sigmoid is applied \emph{before} averaging over the background. For forests we instead sum exact Shapley values of individual tree-leaf indicators over background rows and trees. Each leaf/background pair induces either a zero function or an indicator of having all fields in a mandatory present set and no fields in a mandatory absent set. This has a closed form (Appendix~\ref{app:exact}). Both controls compute the same game as the samplers; neither is a high-budget randomized pseudo-reference. We verify efficiency on every audited case and validate against independent enumeration on fixtures and direct coalition predictions on the low-dimensional pilot cases.
+
+\subsection{One-shot samplers and budget}
+An IID run averages $D(\pi)$ over $B$ independent uniform paths. At even $B$, the reverse sampler averages $B/2$ independent draws with their reversals. Each reverse path is uniform marginally, so both estimators are unbiased for this game, and every run sums to $v_x([p])-v_x(\emptyset)$ by telescoping. By design the reverse estimator is exact on games with only main effects and pair interactions: for each pair term, a player is last in exactly one direction. For higher-order terms no general improvement follows, and even variance reduction need not ensure better signed-list recovery (Appendix~\ref{app:exact}).
+
+We budget $B\in\{2,8,32,128\}$ paths. A run is charged $B(p-1)+2$ coalition evaluations, sharing only the two endpoints, or $L[B(p-1)+1]+1$ synthetic row predictions (the full coalition evaluates $x$ only once). Repeat internal masks are charged again. This model-query budget is hardware-independent; it is not a time limit or a claim that all deployments have the same service-level objective. The offline audit reuses identical coalition values and nested prefixes to reduce cost. We separately time each estimator in single-threaded, in-memory runs \emph{without} the internal cache; these include baseline, path construction, prediction and aggregation, but not fit or raw preprocessing. Two-run rules are charged twice the single-run budget, including endpoints.
+
+\subsection{Numerical reporting criterion}
+Let $T(a)$ be the set of three $(\text{field},\text{sign})$ pairs selected by largest $|a_j|$ (no order within the set). Write $|a|_{(i)}$ for the $i$th largest absolute component. A reference is eligible only if $|\phi|_{(3)}>10^{-10}$, $|\phi|_{(3)}-|\phi|_{(4)}>10^{-10}$ and $\|\phi\|_1>10^{-10}$, in probability units. The same cut and magnitude rules apply to emitted lists. An invalid estimated list fails; we do not break a tie on feature index and call it reliable.
+We define the primary one-run pass indicator
+\begin{equation}
+\one\!\left[T(\Phih)=T(\phi),\quad
+ e(\Phih,\phi) = \frac{\|\Phih-\phi\|_1}{\|\phi\|_1} \leq 0.20\right].
+\label{eq:criterion}
+\end{equation}
+The $L_1$ denominator is total exact attribution mass, not the net prediction-to-baseline change (which can vanish by cancellation). List correctness captures which reasons and directions were reported; vector tolerance prevents exact-list matches from hiding large magnitude errors. The two components are also reported separately. The 20\% tolerance, $k=3$, and 90\% target pass rate are illustrative audit specifications, not evidence of domain acceptability. We vary the error tolerance to 10\% and 30\%. Our decisions concern the eligible population, not per-case certification. To show the impact of exact ineligibility we also bound a hypothetical overall pass fraction by assigning exact-ineligible cases either all failures or all successes; these are missing-target bounds on the observed audit, not confidence bounds.
+
+\paragraph{Rerun rules.} With independent IID runs $a,b$ at the same per-run budget, the agreement rule reports $a$ only if $T(a)$ and $T(b)$ are both valid and match. Coverage is the fraction of trials producing a report. Selective risk is the fraction of released reports that fail Eq.~\ref{eq:criterion}; we separate the fraction with an incorrect signed list. As a second use of the same two-run compute, average the vectors and evaluate the result unconditionally, scoring an invalid list as a failure. Pooling averages $2B$ IID paths; it is a full-coverage comparator, not a gate at matching coverage. We also report agreement coverage rather than interpreting a low risk on a tiny accepted sample as a general certificate. At a fixed $x$, writing $p_x(t)$ for the probability of each valid signed set $t$, independence gives agreement probability $\sum_t p_x(t)^2$. The joint probability of agreeing on an incorrect list is $\sum_{t\ne T(\phi)} p_x(t)^2$; agreement favors frequently emitted lists whether or not they are correct, and it does not inspect magnitudes.
+
+\paragraph{Cut-gap diagnostic.} Let $\epsilon=10^{-10}$. A sufficient condition for signed-list correctness, including our list validity rule, is
+\begin{equation}
+ \|\Phih-\phi\|_\infty < \min\!\left\{\tfrac12(|\phi|_{(3)}-|\phi|_{(4)}-\epsilon),|\phi|_{(3)}-\epsilon\right\}.
+\end{equation}
+The first bound protects membership by the triangle inequality, and the second protects signs. We stratify by the exact cut gap divided by $\|\phi\|_1$ at 0.05. This is an oracle diagnostic of near ties, not a threshold that can be applied to unaudited estimated attributions.
+
+\section{Experiments}
+\subsection{Design}
+\textbf{Benchmarks.} German Credit \citep{hofmann1994} supplies mixed-type credit classifications, Pima \citep{openml37} an all-numeric diabetes benchmark, and Wyoming 2024 ACS PUMS \citep{pums2024} a mixed-type income task with the folktables ACSIncome filters and raw income threshold \citep{ding2021}. They vary in dimension and data type while admitting exact controls and CPU-sized runs. We use the original German attributes and adapt the relationship field to the native 2024 ACS codes. No survey weighting or income adjustment is used. The benchmark data are not intended to validate actionable financial or medical decisions.
+
+\textbf{Models and sampling.} Each dataset has one stratified 75/25 split, a training-fitted L2 logistic model (numeric standardization, categorical one-hot) and a 48-tree, depth-5 random forest (ordinal-coded categories). Hyperparameters were fixed before evaluation, not selected for test accuracy. The two models share the same 16 uniform training background rows and the same 96 uniformly sampled held-out audit rows, distinct from a four-row pilot. For each case and budget we retain 32 trials, each with two independent streams, and use the first stream for the one-shot outcome. Different cases have independently keyed streams; budgets use nested prefixes and reverse paths share their forward draws with IID paths. Appendix~\ref{app:setup} gives fit details and test performance.
+
+\textbf{Inference.} A cell is a dataset and a frozen model. We average indicators over seeds and eligible instances in each cell. For conditional failure we divide the total failures among agreeing trials by the total agreements, not by averaging per-case ratios. We use pointwise 95\% percentile intervals from 4,000 instance-block bootstrap draws. These resample entire instance records and preserve all coupling for paired contrasts. No bootstrap endpoints are reported with fewer than ten denominator-contributing cases; zero supported agreements leaves risk undefined. These intervals are conditional on the split, fit, finite background and benchmark. We do not infer over retraining, backgrounds, domains or datasets, and do not adjust for multiplicity. A cell clears the illustrative reliability floor only if its lower endpoint reaches 90\%; it is below if its upper endpoint is below 90\%. Other outcomes are inconclusive. Intervals are not simultaneous certificates or individual risk bounds.
+
+\input{generated/main_displays.tex}
+\subsection{Results}
+\input{results_text.tex}
+
+\section{Discussion and limitations}
+\input{discussion.tex}
+
+Exact SHAP identifies a decomposition of this specific game, not of the data-generating mechanism. Changing the reference population, masking semantics, grouping, or output scale can change even the exact list. The analysis uses a single small background and one split per dataset; population, temporal, and demographic representativeness were not evaluated. Ordinal forest encoding can restrict a categorical split, shallow trees limit the interaction regime, and neither the tested path budgets nor their machine timings represent all production settings. No conclusion follows here about Kernel SHAP, observational SHAP, stochastic model predictions, or stochastic background subsampling. Three benchmarks are not a random sample of applications.
+
+The benchmark contract penalizes near ties even when interchanging the reasons would be immaterial to a user. Conversely, small total error can hide a large relative error on one feature. Neither condition implies actionability, calibration of the classifier, fairness, or an adequate adverse-action reason. The bootstrap treats instances as the inferential units, ignores finite-holdout correction and may not capture dependence between records (e.g., in the same ACS household); it can also understate uncertainty at all-success or all-failure boundaries. We do not use it to assert zero risk. Deployment would require validating the target, tolerances, audit population, compute budget, and abstention/alternative procedures in context.
+
+\section*{Impact Statement}
+A precise attribution may still mislead if it is presented as causal, as advice, or as a justified decision. This work can help practitioners detect avoidable Monte Carlo errors and document the costs of replay and abstention, not justify automated credit or clinical decisions. Low-coverage filters may affect groups differently; we did not analyze that question. The artifact uses public benchmark data and reports no identities or participant-level raw covariates in the paper. The analysis and manuscript were produced with an autonomous language-model research assistant; the commands, raw outputs, exact-reference checks, and logs are supplied for scrutiny. The Census Bureau is the source of the original ACS data only; the conclusions are not those of the Census Bureau.
+
+\bibliography{references}
+\bibliographystyle{icml2026}
+
+\clearpage
+\appendix
+\onecolumn
+\section{Exact references and variance control}\label{app:exact}
+\paragraph{Logistic reference.} For background $b$ and field $j$, let $q_j(z_{bj})$ be its contribution to the logit (the weighted one-hot value, standardized linear term, or zero for an unknown category). For each $b$ enumerate subset sums of $q_j(x_j)-q_j(z_{bj})$ by doubling the bitmask-indexed array once per $j$, starting at the background logit. After applying the sigmoid, average the vertex arrays across $b$. For each $j$, subtract paired vertices with and without $j$ using weights $[p\binom{p-1}{|S|}]^{-1}$. This costs $O((L+p)2^p)$ operations and $O(2^p)$ memory; the logistic model is not additive on the probability scale.
+
+\paragraph{Forest reference.} For a leaf of a fixed tree, intersect splits on a field to define an admissible interval. For a given $x,z_b$, a field for which neither value is admissible makes the leaf indicator identically zero. A field for which only $x_j$ is admissible must be present ($j\in P$); if only $z_{bj}$ is admissible, it must be absent ($j\in N$). If both are admissible, that field is irrelevant to the indicator. Write $a=|P|$ and $b=|N|$. In a uniform permutation, $j\in P$ contributes $+1$ precisely if all $P\setminus\{j\}$ precede $j$ and all $N$ follow $j$. The relative order of the $a+b$ constrained fields is uniform, so this occurs with probability $(a-1)!b!/(a+b)!$. For $j\in N$, the contribution is $-1$ if all $P$ precede $j$ and all $N\setminus\{j\}$ follow $j$, with probability $a!(b-1)!/(a+b)!$. Other contributions are zero. Weight by the leaf class probability and average over trees and background rows by linearity. The reference evaluates interval membership at the model's float32 input precision against its actual split thresholds. Repeated splits on the same field are allowed. Enumeration and closed forms are exact in the mathematical game up to floating-point error.
+
+\paragraph{Reverse pairs.} For a coordinate $j$, set $\sigma_j^2=\operatorname{Var}(D_j(\pi))$ and $c_j=\operatorname{Cov}(D_j(\pi),D_j(\pi^{\rm rev}))$. Independence across pairs gives variance $(\sigma_j^2+c_j)/B$, compared with $\sigma_j^2/B$ for IID paths. Only negative covariance reduces coordinate variance. To see the low-order exactness, decompose the game as a linear combination of indicators $\one[U\subseteq S]$. For a singleton the marginal is constant; for a pair each member receives the pair dividend exactly once in the two paths. In a larger interaction, a player interior to the interaction's relative order gets no dividend in either direction, whereas an extremal player gets it once. The statements apply to the fixed game, not to any particular model class on another scale.
+
+\section{Data, computation, and validation}\label{app:setup}
+The ACS extract uses Wyoming 2024 1-year person records and folktables 0.0.12. Keep $\mathrm{AGEP}>16$, $\mathrm{PINCP}>100$, $\mathrm{WKHP}>0$, $\mathrm{PWGTP}\ge1$; label raw $\mathrm{PINCP}>50000$. Relationship is nominal $\mathrm{RELSHIPP}$ from the native codebook, aliased only for the legacy folktables interface. In German Credit the positive label is ``good'' (class 1), and in OpenML diabetes it is \texttt{tested\_positive}. Pima numeric zeroes are retained as recorded; we do not infer which are clinically missing. No deduplication is performed. Logistic uses scikit-learn's LBFGS solver, $C=1$, tolerance $10^{-8}$, and at most 2,000 iterations. Forest uses bootstrapping, square-root feature subsampling and at least five training samples per leaf. Unseen categories are encoded as $-1$ for the forest and as all-zero indicators for logistic. Full feature and type schemas and exact seed derivations are in the artifact.
+
+\input{generated/setup_table.tex}
+\input{generated/resources.tex}
+
+\section{Full reliability, contrasts, and operating points}\label{app:all}
+Tables~\ref{tab:complete}, \ref{tab:gatefull}, and \ref{tab:pairedfull} report the full eligible-case analysis. Table~\ref{tab:gap} reports the oracle diagnostic. The lower tail of the per-case seed pass rate, endpoint sensitivity, underlying counts and machine timing quantiles are also retained in the machine-readable summaries. The case-level fractions are noisy measurements over 32 independent trials, not lower bounds on an individual prediction's reliability.
+\input{generated/appendix_displays.tex}
+
+\section{Reproducibility checklist (supplementary)}
+\begin{itemize}
+\item \textbf{Scope and claims:} probability-scale SHAP for a fixed classifier and background, with numerical criteria given in Eq.~\ref{eq:criterion}, not real-world explanation validity.
+\item \textbf{Theory and validation:} assumptions, reference construction and antithetic argument in Appendix~\ref{app:exact}; model/score fixtures and pilot checks are included in the code.
+\item \textbf{Data and assets:} public input URLs, provider attribution, versions, checksums, split IDs, seeds, models, and training preprocessing are documented in the artifact.
+\item \textbf{Uncertainty and compute:} instance-block intervals with eligibility and agreement denominators; query formulas and uncached CPU timings; actual stage timings retained.
+\item \textbf{Replay:} raw case-level estimators and reference vectors, generated displays, and data-acquisition, fit, reduction, and build instructions are provided.
+\item \textbf{Limitations and impact:} see Discussion and Impact Statement. No human-subject recruitment, paid crowdwork, proprietary inference, or GPU is used.
+\end{itemize}
+\end{document}

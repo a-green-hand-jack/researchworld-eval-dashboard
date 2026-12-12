@@ -1,0 +1,5 @@
+# NeurIPS 2026 Main Track style
+
+`neurips_2026.sty` is from the [official author template ZIP](https://media.neurips.cc/Conferences/NeurIPS2026/Formatting_Instructions_For_NeurIPS_2026.zip), linked in the [2026 Call for Papers](https://neurips.cc/Conferences/2026/CallForPapers). It is unmodified (SHA-256 `c3fc2894e83d2517ca18b66741d6c595986d97957dc08ec08bb2125a7ec4555a`). The ZIP also supplies an illustrative paper and the checklist questions; the completed checklist is maintained at `manuscript/checklist.tex`. No licence is asserted for the kit or the study.
+
+This is a public research report in the official style, not a submission to or acceptance by NeurIPS. The stricter initial-submission limit applies to its layout: nine content pages including figures/tables, followed by references, optional technical appendix and the mandatory checklist in the same PDF. See the [Main Track Handbook](https://neurips.cc/Conferences/2026/MainTrackHandbook). The PDF is produced by the document build from the sources, not stored in this directory.

@@ -1,0 +1,59 @@
+# Reproduce the fixed-schedule Bradley–Terry edit audit
+
+The audit concerns archival data changes to **existing** comparisons, not new votes or live leaderboard behavior. See [`DESIGN.md`](DESIGN.md) for the test and [`NUMERICS.md`](NUMERICS.md) for the verified decision contract. [`RESULTS.md`](RESULTS.md) is a readout keyed to machine-readable results; figures and tables are rendered separately under `../displays/`. The precautionary access log and cited source notes are in `../literature/SOURCES.md` in the paper package. We did not search for the work withheld by the frozen objective. An LLM coding assistant was used in implementation, verification and reporting; this is not a judge used to generate any outcomes.
+
+## Setup and replay
+
+Use Linux/x86-64 CPU, Python 3.11.2, `curl` and (to obtain committed artifacts) Git LFS. The measured environment used NumPy's OpenBLAS build `0.3.31.188.0`; BLAS is single-threaded. No GPU, API or model inference is used.
+
+```bash
+cd reproduction   # omit in the standalone experiment repository
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install -r requirements.txt
+python3 fetch_data.py --data data
+bash run_all.sh data work-replay
+```
+
+`fetch_data.py` pins each URL to its Hugging Face commit and checks SHA-256 before analysis. Raw snapshots reside under uncommitted `data/` (Arena `train.csv`, about 184 MB, Hugging Face Arena human preference 55k, declared Apache 2.0; MT-Bench human and GPT-4 parquet files, about 1.4 MB combined, declared CC BY 4.0). All analyses use these checksummed bytes; the paper does not ship raw conversations. `results/manifest.json` records filenames, sizes and hashes for the delivered artifacts and source URL/SHA pairs. There is no reference to privatized or API-based data.
+
+`run_all.sh` is sequential, CPU only, and refuses to mix old and new results. To parallelize the main fit stage on four cores (recommended), run `audit.py --task arena --parts 4 --part 0` through `--part 3` in separate single-threaded processes, then `audit.py --task merge-arena --parts 4`. Their shard wall times are documented in RESULTS alongside the total; a 2 GB memory allowance per worker sufficed. Stages can be run individually with `--data` and `--out`; `--help` lists flags. Primary MT seed `52493`, repeat seeds `52500`–`52529`; each dataset/resample mode/budget has a deterministically derived `SeedSequence` from `372781`, recorded in the draw file. The 80-digit small-fit oracle is deterministic and the arithmetic fixture seed is `98310`. Wall times, last run timestamp, and non-claim-bearing interval endpoint rounding may vary with platform; the count/sign logic must be unchanged or discrepancies reported.
+
+To verify cached results without regenerating raw draws, and optionally check them again against source data:
+
+```bash
+python3 package_results.py verify results
+python3 package_results.py unpack results work-from-package
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+python3 verify_run.py --data data --raw work-from-package --task audit --proof
+python3 verify_run.py --data data --raw work-from-package --task repeat
+python3 verify_run.py --data data --raw work-from-package --task resample --proof
+```
+
+The original validation experiment is independent (`python3 validate.py ...`), includes signed allocations through two reversals on three fixtures and four label-blind MT subviews, and uses a separate mpmath implementation solving win balance directly. The replay reads persistent case records, checks inventory and re-fits recorded witnesses from fresh starts, re-verifies each relied-on core interval lower bound and reproduces random and bootstrap signed counts, signs and aggregates over the entire recorded RNG horizon. The stored Monte Carlo proposal draws have exactly the stated `k` distinct decisive judgments (no replacement). The paired MT priorities are a common random permutation of aligned cells each draw, with each stream receiving its first `k` eligible rows. Seeds/coupling for the bootstraps are separate. Monte Carlo refits and bootstrap refits are for distinct estimands.
+
+## Code → result map
+
+| Output (under `results/`) | Function and meaning |
+| --- | --- |
+| `audit/ingest_arena.json`, `audit/ingest_mt.json`, `summary/design_ledger.json` | `ingest.arena`, `ingest.MT`, `ingest.View.ledger`; filter accounting, exact conversations joined by question, turn and lexical unordered pair after model alignment, GPT unique-key constraint, selection source row indices, decisive/tie/inconsistent status counts, matchup exposures. |
+| `audit/arena.json`, `audit/mt_common_{human,gpt}.json`, `audit/mt_original_*.json` | `bt.Schedule`, `bt.baseline`, `audit.audit_target`, `audit.finish`; all canonical IDs, baseline signs and strict rank slots, frozen target memberships, exact or verified `stable_k`, minimum witnessed `loss_k` and `reversal_k`, full witness inventories and score intervals, check attempts/failures, summary curves. Latter two names are distinct archival views. |
+| `summary/paired_mt.json` | `summarize.paired`; paired identification brackets by budget and same pair-ID denominator for each stream, per-case statuses, coverage and both-strict/concordant sets. Integer `L_num/U_num` are exact bounds in contrast counts; divide by `n`. A bracket containing zero is not directionally identified unless it collapses to zero (equality in fractions only). |
+| `resample/*_random.json`, `resample/*.npz`, `summary/arena_family_random.json`, `resample/mt_paired_random.json` | `resample.random_alloc` and `run`, `resample.tails` and `mean_band`, `diagnostics.arena_diagnostics`; drawwise count allocations, fitted scores and signs, per-contrast definite/possible event counts, exact binomial MC intervals, same-target and all-strict per-draw mean loss. `mc_lo/hi` for the mean are approximate t intervals; `hoeffding_lo/hi` are conservative bounded-mean intervals even when no event occurs. The mean is not a binomial event or an average of independent pair indicators. |
+| `resample/*_{row,stratified,question}.json`, `summary/arena_sampling_overlap.json`, `summary/mt_paired_margin_bootstrap.json` | `resample.bootstrap_counts` and `run`, `diagnostics`; Arena multinomial iid row or within-matchup conditional bootstrap, MT paired multinomial over question clusters preserving all their judgments/turns; descriptive equal-tailed 95% percentile gap intervals, overlap with edit witnesses, optionally paired human-minus-GPT **margin** differences (not differences in edit loss). |
+| `summary/rank_roles.json` | `summarize.role_rows`; first five verified adjacent rank roles with `role=1` the leader–runner-up, stable/witnessed status, raw k and N for integer and normalized cuts, matching random and bootstrap records; not content-paired across Arena/MT. |
+| `audit/mt_{balanced,natural}_*.json`, `audit/mt_repeat_runs.jsonl.gz`, `summary/mt_repeats.json`, `summary/mt_repeat_decisions.json`, `summary/mt_same_size.json` | `ingest.MT.choose_keys` + `.matched`, `audit.run`, `summarize.paired` and `same_size`; common support, same-size balanced and near-natural quotas, archived labels selected without reference to outcomes, all 30 repeats under each choice. Archive lines contain the complete repeat audit documents; `package_results.py unpack` restores them. |
+| `audit/*ridge*.json`, `audit/*mutable_ties.json`, `audit/mt_drop_inconsistent_*.json`, `summary/rule_cases.json` | `audit.run`, `summarize.rule_cases`; retained primary pair IDs and new direction, ridge changes, secondary mutable tie edits, and the distinct schedule sensitivity excluding GPT inconsistent cells from **both** matched streams. Does not replace primary streams. |
+| `validation/*.json`, `summary/method_comparison.json`, `summary/arena_diagnostics.json` | `validate.run_fixture`, `validate.arithmetic_checks`, `audit.search`, `summarize.comparison_methods`; oracle/checked signs, interval attempts, efforts, descriptive associations. `search_seconds` covers prefix proposals and refit checks only; excludes setup/factorization, certificates and diagnostic checks. `wall_seconds` in `audit/` includes whole target or view runs, not download/report generation. |
+| `verification/*.json` | `verify_run.py`; completed artifact replays, separately by core audits, all draw horizons and all sensitivity replicas. |
+
+### Conventions for artifact users
+
+- Integer sign codes for canonical pairs: `+1` first model ahead, `−1` second ahead, `0` proven tie, `2` unresolved. `a` and `b` in a target record are oriented by its strict baseline; `canonical_a/canonical_b` and `pair` are fixed within a model universe. Rank slot `0` in report `ranks` and null in target rank fields mean not uniquely verified. No lexicographic rank tiebreaking. Arena delivers all model pairs' baseline signs, but edits were audited only for the 125-member adjacent/leader union.
+- `lower_k=stable_k+1`; null `loss_k`/`reversal_k` means no checked upper endpoint (not a stable conclusion). `stable_k` is capped at the maximum evaluated budget. For equal-exposure cases use `structural.pooled.exact_loss` and `exact_reversal` for the uncapped exact thresholds; an above-grid structural loss can give `lower_k < loss_k` in the grid-oriented fields even though its exact threshold is known. Structural `invariant` indicates absence of a possible loss under the specified edit subset in an equal-exposure schedule. A witness allocation's group `y` is the **original** canonical outcome, `edits` is the count of distinct rows changed in it, and `choice` multiplies the default change (always `+1` for original decisive groups; selects a direction only on editable ties).
+- In a draw NPZ, `counts[d,e,:]` for random edits contains the counts of original minus and plus winners flipped on canonical edge `e`. For bootstrap it contains the multiplicities of original minus/tie/plus rows. `scores` are independent draws' fitted BT scores in `view_ledger.models` order. `signs` are canonical comparisons in `pair_i/pair_j` order. `gap_errors` is the verified common absolute error allowance for any two-score contrast in that draw; gap subtraction endpoints are outward rounded. `edge_i/edge_j` use zero-based model indices.
+- Both `k` and `k/N` use all scheduled rows in `N`, including ties. Primary edit eligibility excludes both ordinary and inconsistent ties. Positive grid cuts are powers of two through 5% plus positive floors of 0.1%, 0.5%, 1%, 2%, 5%; small absolute budget/rank-role cuts are also included. `loss` includes a proven exact equality, and `reversal` counts strict loss only. Repeated draws/contrasts are not independent additional benchmark replications. No selection-adjusted or simultaneous CI is claimed.
+
+### Deviations and failed attempts
+
+The first two launch attempts aborted on a stray Python delimiter in a helper before producing any results. Those launches were discarded; all reported runs/replays started after fixing it. The first resampling pass was rerun with bounded-mean MC intervals added (same RNG and estimands). No independent Arena voter or timestamp keys are in the archived CSV; row and stratified bootstraps are descriptive illustrations. The full-schedule one-edit enumeration was a conditional check and not triggered: all primary Arena decisions were already verified at `k=1`. Larger-budget incident partitions/refresh were conditional on gaps in the two named rank cases and were not needed because both primary integer brackets collapsed. Failed interval checks and nondiscoveries away from those cases remain explicitly unresolved. Optional extra datasets, expert-only and an independent judge pipeline were not used. The historical human label does not identify initial vs revised judgment, and matching does not establish independence or absence of feedback.

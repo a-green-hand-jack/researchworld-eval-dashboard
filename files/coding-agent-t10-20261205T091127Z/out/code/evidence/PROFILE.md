@@ -1,0 +1,3 @@
+# Follow-up diagnostic (not the primary simulation)
+
+The primary figure showed that at M=800, n=400 the finite-sample width ratio had not reached the predicted limit. Without changing the primary experiment, check the limit on exactly central hypothetical sufficient statistics (proportional realized allocations and per-stratum labeled rates equal to the cohort rates). Use M=800,3200,12800,51200; n=M/2; balanced strata; p0=.05,.25,.28,.50 and p1=1-p0. Compare the two exact rules at the same counts. There is one deterministic input per setting; no Monte Carlo error or coverage inference from this check. Cross-check the alternative sparse inversion against the primary dense inversion at M=800.

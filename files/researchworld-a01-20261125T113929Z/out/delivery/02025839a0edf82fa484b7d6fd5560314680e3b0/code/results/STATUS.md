@@ -1,0 +1,4 @@
+# Status of the result files
+Grids are complete (all main, sensitivity, crowded and spillover tags finished and refined). `results/release/*` and `results/tables/*` were rebuilt from them (`scripts/run_all.sh post`) and `scorecard.csv` is final: no verdict changes when every cost is replaced by its proven lower bound (`tables/bound_robustness.csv`).
+Naive-attack baselines are complete (40 OLL targets, `below_opt` = 0 in `release/solver_validation.csv`). Added since the last release: `release/rule_ranks.csv`, `rule_stability.csv` (rule ranks per condition; stable rank statements), `matched_rank.csv`, `matched_tau.csv` (post-hoc matched-rank control), `flip_share.csv`, `density_regression.csv`.
+Still being completed when this was written: the CPU-time calibration of the reduced mode (REPRODUCE.md section 6).

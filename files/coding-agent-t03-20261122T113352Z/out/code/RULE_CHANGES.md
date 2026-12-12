@@ -1,0 +1,11 @@
+# RULE_CHANGES / post hoc log
+
+No decision rule in DESIGN.md (H1-H6, verdict rule, T=0.90, k=3) has been edited. Items below are *additions or deviations*
+made after outcome aggregates had been printed, and are labelled post hoc in the paper.
+
+| when | what | why | old/new verdict |
+|---|---|---|---|
+| after core sweep finished (aggregates of kern/perm O3, H2-H4, H6, E1 had been printed) | added `code/an_extra.py`: ordered top-3 agreement, sign agreement of shared top-3 features, relative run-to-run L2 distance, smallest adequate budget c*, first-5-vs-last-5-runs split check | the pre-specified top-3 *set* overlap is lenient; stricter uses (ordering, magnitudes) needed to qualify "reliable" claims | no verdict changed; additions only |
+| after core sweep | H2 rule unchanged (CI of the log-log slope contains -0.5). Observed: Permutation consistent, Kernel not (much steeper). A mechanism explanation (deterministic enumeration of low-/high-cardinality subsets inside shap's Kernel sampler) is post hoc | reported as falsification of H2 for Kernel | H2 verdict is final |
+| execution | `ref` phase and the first ~1 h of the `core` phase ran with BLAS thread over-subscription (numpy imported before OMP_NUM_THREADS=1 was set in `run_grid.py`; only slowed jobs). Jobs were stopped, the ordering bug fixed, and the queue resumed; finished job files were kept (they are bit-comparable up to floating-point summation order) | CPU quota throttling | none |
+| after core sweep (while re-examining the odd Kernel slopes of H2) | Found: Kernel SHAP at c=1 (M=2d+1 samples, l1_reg off) occasionally (0.2-4.4% of runs, in 18 of 24 cells) returns a numerically singular solution (|phi|>1, up to 1e28), which dominates the RMS statistic D(1) and hence the pre-specified H2 slope fit (all non-exhaustive c). The pre-specified H2 rule outcome is reported as is (Kernel slopes -6 to -16, CI excludes -0.5); a post hoc variant excluding c=1 is added (`slope_ex1`). `frac_blowup` (share of runs with max|phi|>1) was added to `cells.csv`; cells with any blow-up are flagged in the appendix tables; they are NOT dropped from the top-3 overlap statistics (comparisons with Leverage SHAP exclude them) | pre-specified rule applied to a numerically invalid point | H2 (Kernel) verdict "not supported" under both versions, see paper |

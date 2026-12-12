@@ -1,0 +1,171 @@
+\documentclass{article}
+\usepackage[main]{neurips_2026}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,booktabs,graphicx,xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{url}
+\input{generated/results_macros}
+\input{generated/wall}
+\title{Width helps modular addition twice:\\separating early fit from delayed generalization}
+\author{Anonymous Authors}
+\makeatletter
+\newcommand{\tableinput}[1]{\@@input generated/#1.tex }
+\makeatother
+\begin{document}
+\maketitle
+
+\begin{abstract}
+A model that fits its training data sooner has more opportunity to exhibit delayed generalization, but that does not mean it learns the rule any sooner. We test whether width affects these two events differently in quadratic networks trained on modular addition. Across \NumSeeds{} paired split and initialization seeds, increasing width speeds up fitting both true and shuffled labels. At the stronger of two tested weight decays, increasing width from 16 to 192 changes the probability of reaching 98\% held-out accuracy within the training budget by \HighEffect{} percentage points at 80\% training coverage and by \LowEffect{} points at 55\%. The paired interaction is \IntEffect{} points (simultaneous 95\% confidence interval \IntInterval{}). The width-by-coverage pattern persists without reversed-pair overlap between train and holdout. A delayed-generalization count combines the chance of reaching high held-out accuracy with how long that takes relative to fitting; it is not itself a measure of speed. These results support a coverage-dependent effect of width on learning the rule, not a universal relationship between model size and grokking.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+When a network learns an operation from examples, it can correctly classify nearly every training pair before it can fill in the missing entries of the operation table. This delay, or \emph{grokking}, was documented by \citet{power2022grokking}. Does adding parameters mainly make it easier to interpolate, or does it also make it easier to learn a solution that predicts unseen pairs? The phenomenon alone cannot distinguish the two. More width could increase the delay by moving the training crossing earlier while leaving the holdout crossing alone, or decrease it by moving the holdout crossing earlier. A larger model could also make delays \emph{more observable} simply by turning runs that never generalize by the deadline into runs that do.
+
+We hypothesize that more width helps optimization in two ways: it accelerates fit even without systematic labels, and it improves the chances of finding a rule that predicts unseen pairs when there are enough examples to constrain alternatives. With low coverage, the second advantage should be smaller even though the first remains. This is a finite-budget prediction, not an assertion about convergence. Its rival is that width only accelerates fit: the timing of training interpolation changes, but the probability of a high-accuracy holdout crossing does not. To distinguish them, we score the two events separately, use paired seed blocks, and directly estimate how the width effect on held-out performance changes with coverage. Shuffled labels test the first prediction; fixed features and a split without cross-partition reversed pairs check simpler explanations of the second.
+
+\section{Related work}
+\label{sec:related}
+\citet{power2022grokking} showed that in algorithmic datasets the amount of optimization required for generalization depends strongly on data fraction and weight decay. We fix the operation and explicitly cross coverage and width rather than characterizing the data-size dependence at a single width. \citet{nanda2023progress} reverse engineered modular addition in a Transformer and described a Fourier algorithm that strengthens before an accuracy jump. Our quadratic model can express such a solution at all tested widths; our measurements concern how often and how quickly unseen pairs are predicted, not which basis the network finds. \citet{varma2023efficiency} proposed that as coverage grows, fitting individual examples becomes less norm-efficient than learning a circuit that generalizes. This motivates our prediction that extra width helps find a structured solution more at higher coverage, but we do not estimate circuit efficiencies. \citet{liu2023omnigrok} studied train and test loss landscapes as a function of parameter norm, and \citet{kumar2024lazy} demonstrated delayed feature learning in settings where a purely norm-based account is insufficient. Both norm dynamics and feature learning could contribute here; our frozen-feature comparison does not distinguish those mechanisms in the trainable model.
+
+\section{Method}
+\label{sec:methods}
+\paragraph{Data and model.} Generate all $23^2=529$ ordered inputs $(a,b)$, with class $(a+b)\bmod 23$. A run trains on a simple random sample without replacement, either 290 (nominally 55\%) or 423 (80\%) pairs, and scores its exact complement (239 or 106 pairs). Operand identities are categorical, not scalar inputs. The model uses two independent lookup tables $U,V\in\mathbb R^{p\times w}$ and a readout $R\in\mathbb R^{w\times p}$, without biases:
+\begin{equation}
+  z_c(a,b)=\sum_{j=1}^w R_{jc}\big(U_{aj}+V_{bj}\big)^2.\label{eq:model}
+\end{equation}
+Widths $w\in\{16,64,192\}$ correspond to 1,104, 4,416 and 13,248 parameters ($3pw$). All can implement perfect addition: expand $\cos(2\pi(a+b-c)/p)$ into four separable products of sines or cosines in $a,b$, with coefficients depending on $c$. Each product $xy$ can be implemented as $((x+y)^2-(-x+y)^2)/4$, so eight hidden units suffice and the correct class uniquely maximizes this logit. A narrow model's failure therefore does not show that perfect modular addition is outside its model class.
+
+\paragraph{Training.} Use full-batch mean cross-entropy and AdamW \citep{loshchilov2019adamw} with learning rate $0.01$, betas $(0.9,0.999)$, $\epsilon=10^{-8}$, decay $\lambda\in\{0.25,0.80\}$, no schedule and no early stopping. The standard deviation of initialized lookup weights is $0.5$; the readout uses $1/\sqrt{w}$. Entries are independent mean-zero Gaussians, so initial logit variance is matched in expectation, not training dynamics. All models get 2,500 steps and are scored every 10 updates including step zero. Within a coverage level a seed fixes the split across all comparisons and seeds the initialization at each width; across coverage levels the ordered training sets are nested. A run at a different width need not have matching initial features. We use \NumSeeds{} evaluation seeds (101--120). The holdout is a repeatedly scored complement, never used for gradients, checkpoint selection for deployment, or stopping. Grid and endpoints were frozen after pilot runs on a different seed (Appendix~\ref{app:repro}).
+
+\paragraph{Controls.} At $\lambda=0.80$ for the smallest and largest widths, we (i) permute the training labels without replacement within each split, keeping the training class histogram, and (ii) freeze the two lookup tables at initialization while training the readout with true labels. The shuffle tests fitting with no systematic addition signal; we do not interpret the corresponding holdout outcome as generalization to random labels. The frozen feature model tests whether the same random nonlinear features with a fitted readout are sufficient under this protocol; trainable parameter counts and fit capacity are not matched. For the same true-label configurations we also repeat the runs grouping $(a,b)$ with $(b,a)$, ensuring that no reversal group straddles the partitions while keeping the number of ordered examples fixed (Appendix~\ref{app:repro}).
+
+\paragraph{Two clocks and a lag.} Let $F$ and $G$ be the first of three consecutive checkpoints at or above 98\% accuracy on the training and holdout sets, respectively. The latest verifiable onset is step 2,480. Define a delayed event by $F,G$ both observed and $G-F\ge 100$ updates. Runs that do not attain one or both thresholds stay in the denominator. This definition measures a delay between crossings; it does not require a sharp jump or permanent high accuracy. We separately report terminal performance. For comparing times without conditioning on success, a \emph{capped score} assigns 2,500 updates to absence of a qualifying crossing and otherwise uses its checkpoint time; smaller is earlier or more frequent. This is a finite-horizon summary, not a predicted time beyond the horizon.
+
+\paragraph{Predictions and uncertainty.} At $\lambda=0.80$, we predict that width 192 lowers the mean capped $F$ score by more than 20 updates relative to width 16 at both coverages, on true and shuffled labels. For $G$, let $\Delta_f$ be the large-minus-small difference in probability of crossing by the deadline at coverage $f$. The two practical predictions are $\Delta_{.80}>20$ percentage points (pp) and $\Delta_{.80}-\Delta_{.55}>20$ pp. The inference unit is the independent seed block, not an input pair. For $G$, we calculate exact binomial Clopper--Pearson intervals at level $1-.05/4$ on the two discordance probabilities at each coverage, and project their joint rectangle onto the effects and interaction (family coverage at least 95\%). The paired bootstrap resamples entire seed blocks (20,000 draws); percentile intervals for the $F$ family use Bonferroni-adjusted quantiles and we compare paired $t$ intervals. Other bootstrap intervals are pointwise and descriptive. An interval spanning the practical margin is unresolved at that margin; low incidence is not evidence of no eventual generalization.
+
+\section{Results}
+\label{sec:results}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{generated/curves.pdf}
+\caption{Train and holdout accuracy at $\lambda=0.80$ on true labels with ordered-pair splits. Lines average over all \NumSeeds{} seeds per condition; shaded regions are pointwise 95\% seed-bootstrap intervals for the mean. The dotted line marks the 98\% event threshold, which is applied per run, not to these averages. The time axis is linear to 10 updates and logarithmic thereafter.}
+\label{fig:curves}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Finite-budget outcomes on the ordered, true-label grid. Fit ($F$), generalization ($G$), delayed (both with lag $\ge 100$) and terminal holdout $\ge 98\%$ are counts out of all seeds in a cell. The last column is the mean capped $G$ score in updates, with pointwise 95\% seed-bootstrap intervals.}
+\label{tab:cells}
+\begin{tabular}{rrrccccr}
+\toprule
+Coverage & $\lambda$ & Width & $F$ & $G$ & Delayed & Terminal & Capped $G$ [CI] \\
+\midrule
+\tableinput{table_cells}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Paired effect of width (192 minus 16) on qualifying $G$ at $\lambda=0.80$ and its difference across coverages, in percentage points. Exact intervals are simultaneous within the split policy; paired bootstrap intervals are pointwise sensitivity checks. Positive/negative counts refer to signs of within-seed differences (interaction in the final row). Equal pairs are omitted from those counts but included in each estimate.}
+\label{tab:primary}
+\begin{tabular}{lrrrr}
+\toprule
+Ordered splits & Effect & 95\% exact set & 95\% bootstrap & $+/-$ pairs \\
+\midrule
+\tableinput{table_primary}
+\midrule
+\multicolumn{5}{l}{Symmetry-grouped splits} \\
+\tableinput{table_group_effects}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Paired width effect on mean capped $F$ (width 192 minus 16, updates) at $\lambda=0.80$. The 98.75\% per-contrast intervals across these four contrasts implement the Bonferroni adjustment separately by method. The final column counts seeds with a strictly lower score for the wider model.}
+\label{tab:fit}
+\begin{tabular}{lrrrrr}
+\toprule
+Training labels & Coverage & Effect & Bootstrap & Paired $t$ & Lower \\
+\midrule
+\tableinput{table_fit}
+\bottomrule
+\end{tabular}
+\end{table}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{generated/delayed.pdf}
+\caption{Observed delayed events on the ordered, true-label grid. Each marker is the fraction of all \NumSeeds{} seeds that fit, generalize and exhibit at least a 100-update lag. Bars are pointwise 95\% exact binomial intervals, including at zero or one. No qualifying event by the horizon is not evidence against a later event.}
+\label{fig:delayed}
+\end{figure}
+\input{results_text}
+
+\section{Discussion and limitations}
+\label{sec:discussion}
+A width sweep should be read on two axes: can the optimizer reach a solution that fits the examples, and can it reach a solution that predicts unseen pairs? Better holdout performance at high coverage, even when fitting is already reliable, is not explained by merely moving the training crossing earlier. The finite-time contrast is compatible with structure being easier to learn as width grows when the training set better constrains alternatives. It is not a measurement of how many units memorize or implement arithmetic. Even though the narrow network can represent a correct rule, increasing width changes initialization and relative effective update scales (notably the initialized scale of each readout weight), and may change implicit bias under AdamW. We cannot isolate parameter count from these dynamics, nor distinguish a basin-access effect, circuit-efficiency effects, and changes in feature learning or norms.
+
+The experiment studies one small modulus, one operation, one model family, three widths and two decay levels selected from development runs. The shuffle is a negative control for label structure, not a model of real memorization. Frozen features change the trainable function class and do not implement a linearized full-network kernel. The grouped comparison rules out \emph{needing} reversed-pair overlap to obtain the observed pattern, not all effects of data geometry. Higher coverage also yields a smaller, different holdout: the interaction is a difference between two split policies, not the effect of adding examples scored on a common test panel. Event definitions have finite checkpoint resolution, a finite horizon, and threshold quantization on small sets. Near-ceiling first crossings can be transient. Data, task, and optimizer transfer, resource-matched scaling, and whether an initialization that matches early update dynamics changes the pattern remain untested.
+
+\paragraph{Broader impact.} Distinguishing successful interpolation from generalization can help avoid choosing model size or stopping time based solely on train accuracy. Extrapolating this toy experiment to consequential decisions or treating a held-out accuracy threshold as proof of a learned algorithm would be misleading. There are no participants, personal data or deployment artifacts. CPU use is recorded; energy and emissions were not measured.
+
+\clearpage
+\bibliographystyle{plainnat}
+\bibliography{references}
+\clearpage
+\appendix
+\section{Reproduction details}
+\label{app:repro}
+We generate the data in lexicographic order, index $(a,b)$ by $pa+b$, and use CPU PyTorch generators. For evaluation seed $s$, the split RNG is seeded with $s$, the initialization RNG with $s+100{,}000$ (draw order $U,V,R$), and the shuffle RNG with $s+200{,}000$. At a given width and seed, the trainable, shuffle and frozen variants start from identical weights. The symmetry-grouped sensitivity samples off-diagonal reversal pairs and diagonal singles separately, with the number of training diagonals chosen closest to $fp$ subject to reaching the exact training count (ties to the smaller count). Groups are sampled uniformly in each stratum and the resulting indices randomly ordered within each partition. The grouping check changes both examples and inclusion dependence, so the grouped and ordered results are neither pooled nor counted as independent evidence.
+
+\paragraph{Experiment ledger and resources.} We retain \NumEval{} ordered evaluation traces, \NumGroup{} grouped evaluation traces, \NumPilot{} pilot traces, and \NumSmoke{} short pipeline traces. The pilot used seed 11: an initial low-coverage grid showed little high-accuracy generalization, an intermediate grid exposed transient peaks followed by collapse under decay 3, and the final grid informed the coverage and decay choices. The pilot results were not pooled with evaluation data. No failed training jobs were recorded; non-crossings and loss of accuracy after a crossing were retained. On an Intel Xeon Gold 6230 CPU with a four-CPU quota, four single-thread PyTorch worker processes ran the grids (no GPU). Ordered and grouped evaluation took \EvalWall{} and \GroupWall{} wall minutes, respectively. Summed measured worker process CPU time over the training loops and evaluations was \EvalCpuHours{} and \GroupCpuHours{} hours, plus \PilotCpuHours{} pilot CPU hours and \SmokeCpuSeconds{} smoke CPU seconds, excluding program startup, reduction, and PDF preparation. Maximum recorded evaluation worker high-water RSS was \MaxRSSMiB{} MiB, not aggregate memory. The archive's \texttt{README.md} gives the pinned environment, commands, and evidence keys; \texttt{DESIGN.md} and \texttt{GROUP\_CHECK.md} record the decision rules.
+
+\paragraph{Disclosure.} This study was carried out by an autonomous language-model agent instructed to design, implement, run, analyze, and report the experiment. No language model was used as an operand classifier, labeler, or evaluator within the numerical experiment. Reported values are extracted from actual CPU training traces. Code, traces, rendered exhibits, and rebuild and audit instructions accompany this manuscript.
+
+\section{Additional checks}
+\label{app:checks}
+\begin{table}[!ht]
+\centering
+\caption{Controls and matched true-label reference, all with $\lambda=0.80$. The capped fit score is in updates with pointwise 95\% seed-bootstrap intervals. The shuffle holdout retains true labels, so $G$ and delayed events are not interpreted for that control.}
+\label{tab:controls}
+\begin{tabular}{lrrcccrr}
+\toprule
+Arm & Coverage & Width & $F$ & $G$ & Delayed & Capped $F$ & 95\% CI \\
+\midrule
+\tableinput{table_controls}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[!ht]
+\centering
+\caption{Grouped-split counts at $\lambda=0.80$. Widths see identical pairs within a seed and coverage, with no reversed pair in the opposite partition.}
+\label{tab:groupcounts}
+\begin{tabular}{rrcccc}
+\toprule
+Coverage & Width & $F$ & $G$ & Delayed & Terminal \\
+\midrule
+\tableinput{table_group_cells}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[!ht]
+\centering
+\caption{One-at-a-time definition sensitivity on ordered pairs, $\lambda=0.80$. Entries are paired width effects in pp and pointwise 95\% bootstrap intervals. The first two columns score $G$, followed by its coverage interaction and the width effect on delayed incidence at 80\%. Threshold, persistence and delay are varied separately.}
+\label{tab:sens}
+\begin{tabular}{lrrrr}
+\toprule
+Alternative & $G$ at 55\% & $G$ at 80\% & Interaction & Delayed at 80\% \\
+\midrule
+\tableinput{table_sens}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\clearpage
+\input{checklist}
+\end{document}

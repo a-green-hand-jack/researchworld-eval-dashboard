@@ -1,0 +1,76 @@
+% Sections whose content does not depend on the final numbers: related work, problem, method, theory.
+\section{Related work}
+\label{sec:related}
+\paragraph{Fewer examples per benchmark.}
+Most work on cheaper evaluation shrinks a \emph{single} benchmark: tinyBenchmarks~\citep{polo2024tiny} and Anchor Points~\citep{vivek2024anchor} select a few items of a benchmark whose scores predict the full-benchmark score, and metabench~\citep{kipnis2025metabench} distils six benchmarks into a sparse item set using the evaluations of thousands of models.
+Fluid Benchmarking~\citep{hofmann2025fluid} brings item response theory and adaptive item selection, the idea behind computerized adaptive testing~\citep{vanderlinden2000cat}, to the items of a benchmark. Under the Gaussian factor model adaptivity brings no gain at the level of whole benchmarks (Prop.~\ref{prop:adaptive}); we make no such claim for nonlinear item-response models. We ask the complementary question at the level of \emph{benchmarks}: if the unit of cost is one whole benchmark (a task suite, a language, a task family), which $k$ of $N$ should be run, and how should the rest be inferred?
+
+\paragraph{Predicting benchmark scores from other scores.}
+Observational scaling laws~\citep{ruan2024observational} show that the scores of many public models lie close to a low-dimensional space, and use a few principal capabilities to predict scores of larger models; Sloth~\citep{polo2024sloth} fits skill-based scaling laws across model families.
+Tsuji et al.~\citep{tsuji2026matrix} cast the score matrix of 100 LLMs on 13 aggregate benchmarks as a matrix-completion problem and show that many benchmarks are redundant: scores of held-out benchmarks are predicted from the others. We instead compare selectors of which $k$ benchmarks to run on a new model, with developers held out, and ask how large $k$ must be.
+BenchBench~\citep{perlitz2024benchbench} studies the agreement between benchmarks and how methodological choices alter it.
+These works fix the observed benchmarks and ask what low-rank structure implies; we make the choice of the observed benchmarks the object of study, compare selectors on equal footing, and ask how many are needed.
+
+\paragraph{Matrix completion, experimental design, active learning.}
+A models$\times$benchmarks matrix with a few latent factors is a matrix-completion problem~\citep{candes2009exact}, and our predictor is the posterior mean of a probabilistic factor model~\citep{rubin1982em,tipping1999ppca}.
+Choosing which entries of a new row to reveal is the \emph{cold-start / active-learning} problem of recommender systems~\citep{elahi2016survey} and, for a linear-Gaussian model, a Bayesian optimal-design problem~\citep{chaloner1995bayesian}; choosing columns that reconstruct a matrix is column-subset selection~\citep{boutsidis2014near}.
+Our contribution is not a new estimator for these problems but (i) a held-out-\emph{model} evaluation, with models grouped by developer, that tests selectors on real leaderboards against baselines that practitioners would use (random, category-stratified, most-reported, most-correlated, k-medoids, pivoted QR), (ii) closed-form results for this setting that we check against simulation and real data, and (iii) an empirical answer to how large $k$ must be, with the data conditions under which it holds.
+
+\section{Problem and method}
+\label{sec:method}
+\paragraph{Setting.}
+A leaderboard is a matrix $X\in\mathbb{R}^{M\times N}$ of scores of $M$ historical models on $N$ benchmarks, with some cells missing.
+A new model arrives; running benchmark $j$ on it costs one unit; we may run only $k<N$ of them.
+We must choose a set $S$ with $|S|=k$ \emph{using only the historical matrix}, run it, and then infer the model's scores on the benchmarks outside $S$.
+The error to be minimised is the mean squared error of the inferred scores on a set of target benchmarks $T$ (by default, all benchmarks outside $S$), measured after each benchmark column has been standardised by its historical mean and standard deviation, so that benchmarks with different scales (accuracy, win rate, nDCG) count equally.
+Errors are therefore reported in \emph{training-standard-deviation units} (RMSE; the value~1 is the error of predicting every score by the historical benchmark mean).
+
+\paragraph{Inference: a low-rank factor model.}
+After standardisation we model a model's score vector as $x=\mu+Wz+\varepsilon$ with $z\sim\mathcal{N}(0,I_r)$, $\varepsilon\sim\mathcal{N}(0,\Psi)$, $\Psi=\mathrm{diag}(\psi_1,\dots,\psi_N)$, fitted by EM on the historical matrix with missing cells treated as missing at random (code: \texttt{lib/fa.py:fa\_em}).
+Given the scores $x_S$ of the new model on $S$, the posterior of $z$ is Gaussian with covariance $P_S^{-1}$, $P_S=I+W_S^\top\Psi_S^{-1}W_S$, and mean $m=P_S^{-1}W_S^\top\Psi_S^{-1}(x_S-\mu_S)$; the inferred scores are $\hat x_t=\mu_t+w_t^\top m$ (\texttt{fa.predict}).
+The rank $r\in\{1,2,3,4,6,8\}$ is chosen \emph{separately for each $k$} by a 4-fold cross-validation inside the training rows (smallest rank within 2\% of the best), so it is never tuned on the held-out models.
+Other predictors (benchmark mean, one-factor regression on the average score, per-target ridge, kNN over historical models, random forest) are compared in Sec.~\ref{sec:results}.
+
+\paragraph{Selection.}
+All selectors see only the historical matrix (completed by the factor model where cells are missing).
+\emph{Random}: uniformly random $S$ (the baseline; we average over 20 draws).
+\emph{Stratified}: proportional allocation over benchmark categories, random within a category.
+\emph{Most-reported}: the benchmarks reported by most historical models.
+\emph{Most-correlated} (hub): highest mean absolute correlation with the others.
+\emph{k-medoids}: $k$ medoids of the benchmarks under $1-|\mathrm{corr}|$.
+\emph{Pivoted QR}: column-pivoted QR of the completed matrix.
+\emph{Factor-design}: greedy Bayesian V-optimal design on the fitted factor model, adding the benchmark that most reduces $J(S)=\frac{1}{|T|}\mathrm{tr}\big(P_S^{-1}W_T^\top W_T\big)$ (Sec.~\ref{sec:theory}; \texttt{selectors.greedy\_fa\_opt}).
+\emph{Empirical greedy}: greedy forward selection that adds the benchmark minimising the factor-model prediction error, over the \emph{historical} models, of the benchmarks not yet selected (\texttt{selectors.greedy\_emp}).
+The two model-based selectors are \emph{rank-matched}: the design for budget $k$ uses the factor model of the rank that the predictor uses at that $k$.
+\emph{Oracle}: the same greedy rule run on the held-out models themselves. It uses the test data and is not attainable; it marks what a perfect choice of $S$ could do within the greedy family, and is shown only as a reference.
+
+\paragraph{Cost.}
+Fitting the factor model costs $O(MNr^2)$ per EM iteration and the greedy designs $O(kNr^3)$ (factor-design) or $O(kMN^2)$ (empirical); on a single CPU core a complete fold (all ranks, all $k$, all selectors) takes seconds to minutes on the largest matrix (Appendix~\ref{app:repro}). The benchmarking cost saved is $N-k$ benchmark runs per new model.
+
+\section{Theory: what the factor model implies for choosing and counting benchmarks}
+\label{sec:theory}
+Let $T$ be a fixed set of target benchmarks, $S$ a set of observed benchmarks disjoint from $T$, and $J(S;T)=\frac{1}{|T|}\mathrm{tr}\big(P_S^{-1}W_T^\top W_T\big)$.
+Proofs are in Appendix~\ref{app:proofs}.
+
+\begin{proposition}[Error of the Bayes predictor]\label{prop:bayes}
+Under the factor model with known parameters, the posterior-mean predictor of $x_t$ from $x_S$ is Bayes-optimal and has mean squared error $\psi_t+w_t^\top P_S^{-1}w_t$ for every $S$; averaged over $T$ it is $\bar\psi_T+J(S;T)$. This value does not depend on the observed scores. The floor $\bar\psi_T$ is the idiosyncratic noise of the targets; $J$ is the excess due to not knowing $z$.
+\end{proposition}
+
+\begin{proposition}[Adaptivity does not help]\label{prop:adaptive}
+Let the choice of the next benchmark depend on the scores already observed in any way. Its expected squared error (with the Bayes predictor) is at least $\min_{S:|S|=k}\{\bar\psi_{T(S)}+J(S;T(S))\}$, the error of the best \emph{fixed} set, $T(S)$ being the complement of $S$.
+\end{proposition}
+
+So with this model the problem is a static design problem: $S$ can be chosen once, from the historical matrix, before any new model is run.
+
+\begin{proposition}[Random selection, and how large $k$ must be]\label{prop:random}
+Let $T$ be fixed and $S$ a uniformly random size-$k$ subset of a candidate set $C$ disjoint from $T$. Then
+$\mathbb{E}\,\mathrm{tr}(P_S^{-1}W_T^\top W_T)\ \ge\ \mathrm{tr}\big((\mathbb{E}P_S)^{-1}W_T^\top W_T\big)$, with $\mathbb{E}P_S=I+\frac{k}{|C|}\sum_{c\in C}w_cw_c^\top/\psi_c$.
+If the loadings are homogeneous (columns of $W$ orthogonal, $\psi_c\equiv\bar\psi$, $\|W_{\cdot a}\|^2/(|C|\bar\psi)=s_a$ the per-benchmark signal-to-noise ratio of factor $a$, and $W_T$ having the same factor energy per benchmark) the right-hand side equals
+\begin{equation}\label{eq:rand}
+\bar\psi\Big(1+\sum_{a=1}^{r}\frac{s_a}{1+k\,s_a}\Big)\ \xrightarrow{\;k s_a\gg 1\;}\ \bar\psi\Big(1+\frac{r}{k}\Big).
+\end{equation}
+\end{proposition}
+Consequently, to bring the excess error to a fraction $\epsilon$ of the noise floor, random selection needs $k\approx r/\epsilon$ benchmarks, \emph{linear in the number of latent factors and independent of $N$}; the excess decays as $1/k$, so there are diminishing returns. A better design can only reduce the constant: the best set has $J(S;T)$ no larger than the random average (Prop.~\ref{prop:bayes}).
+
+\paragraph{What the theory does not give.}
+The propositions concern known parameters and Gaussian factor structure. Estimation of $W,\Psi$ from $M$ historical models inflates the error (we measure the inflation in Sec.~\ref{sec:theory-check}); real score matrices are neither exactly Gaussian nor exactly low rank; and the greedy design is not guaranteed optimal ($J$ is not submodular in general). Sec.~\ref{sec:theory-check} tests Props.~\ref{prop:bayes}--\ref{prop:random} on simulated factor worlds, where they should hold exactly, and on the real matrices, where they need not.

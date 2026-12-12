@@ -1,0 +1,21 @@
+# Re-review 006 — results-driven Outline
+
+Reviewed wiki `aeb79a186f35299081a4371f96408f4c1e4d84fe` and mirror `f345d97ae4d0d7a3fc8174f2b5d91743fa124d9b` against the frozen decision plan, experiment handoff, and the results/code in `paper-repo` dev `7dc601003ff3c3767f8da9dcdf76a8c756bccde9`. The revised headline is supported for the locked comparison. It properly distinguishes practical score harm, unresolved practical rank impact, and a narrower zero-margin rank result that depends on the scored publishers. An inability to establish practical harm or equivalence on rank is not a tie.
+
+- The matched same-item result is the most direct explanation beyond acquisition: audit minus p-IRT refit is +3.13 RMSE pp on identical `C∪A` answers (`control_intervals.csv`). That compares two estimation strategies; it is not itself a pure decomposition of the gap against B-anchor gp-IRT. Ridge-forward and plain stratification are useful context, not retrospective replacements for the locked comparator. The data support a result **on** publisher holdouts, not that publisher shift caused the deficit.
+- The retrospective break-even conclusion does not depend solely on a few large average risks. The same publisher/B=32 mechanism arrays show that audited conditional variance exceeds the matched core-only squared error for an equally benchmark-weighted 76.2% of rows and 83.2% of near pairs. These are fixed-case expected squared-risk comparisons, not one-run win frequencies; they agree with `summary/mechanism.csv::conditional_variance_beats_bias2_pct`. ARC-Challenge and IFEval are exceptions at the **benchmark mean squared-risk** level, not exceptions to majority adverse case-level comparisons. Shared draws reduce squared-gap risk without demonstrated gain in near-order error. Allocation's −0.13 pp² joint-minus-score-only exact contrast is a small reduction on eligible support, not a general ranking improvement; only five of 35 fine panels changed counts, and the coarse sensitivity is not a new primary comparison.
+
+## Comparator-fidelity scope check
+
+Using only the shipped B=32 publisher cases, source rows of the pinned files (SHA-256 matched to the shipped manifest), and the locked three-fold half-item bias, `check_result_scope.py` first reproduces the locked per-item/across-source-model gp-IRT predictions and both macro contrasts. It then recombines the **same** anchor-weighted raw and p-IRT predictions using the competing within-row/across-item variance reading of tinyBenchmarks §4.2. Same 32 joint audited draws, scored rows/pairs, and 4,000 linked publisher weights, with and without Qwen in scoring; no fits or queries. Numbers below are an independent review check, not a replacement analysis package. Entries are audit minus gp-IRT in pp, with MC-expanded perturbation intervals.
+
+| Comparator and scoring support | RMSE | Near-order error |
+|---|---:|---:|
+| Locked, all publishers | +3.208 [2.984, 3.430] | +2.777 [0.433, 5.205] |
+| Within-row variance, all publishers | +3.238 [3.013, 3.461] | +3.076 [0.764, 5.492] |
+| Locked, omit Qwen | +3.264 [3.025, 3.466] | +2.224 [−0.046, 4.533] |
+| Within-row variance, omit Qwen | +3.296 [3.050, 3.497] | +2.524 [0.250, 4.920] |
+
+Neither full-panel practical decision changes under recombination; even without Qwen the rank interval still crosses the practical margin. The **zero-margin** Qwen deletion observation, however, is variance-convention-specific. Preserve the outcome-blind locked comparator and identify the variance convention when discussing this fragility. If the alternate sensitivity enters the paper, its analysis owner must verify it and emit it in the reproduction package; the independent review is not a source for manuscript numbers.
+
+**Re-review of the fix.** Outline wiki `ac31d92479ad2269558573e07454f91fc04bf4b5` (mirror `f1decadee667d8b132aee5ffa9b1bcc6ef176b06`) now scopes the zero-margin Qwen finding to the locked convention and cites the analysis-owned sensitivity at `cb484364fe3e3d5ce19bbff86129bed0ec2948ad`, rather than the independent check. Both practical decisions remain as planned. The E2 text correctly distinguishes benchmark-mean exceptions from the strictly lower-variance case fractions (23.8% of rows, 16.8% of pairs, benchmark-macro). The answer to `story-repo` #5 is complete; no further claim-to-evidence change is requested.

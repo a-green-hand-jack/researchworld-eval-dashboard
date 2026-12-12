@@ -1,0 +1,16 @@
+# Independent review 08 — supported contribution and low-cap abstention
+
+Reviewed revised Brief `2e2bca21ba6752a1537ff7a40d5f3038fba01b3a` and positioning `9b708e2628da787546edefb7185495346a659276` against the frozen analysis commit from review 07. **The contribution update is supported.** In the very same ACS boosted raw-score game at P=2 (38 booked masks), seed 4 puts pinned `KernelExplainer(l1_reg=0)` on the unreliable side of the 10% benchmark (81/640 wrong; lower exact limit 10.18%). Antithetic permutation, quota-fixed LeverageSHAP and constrained WLS each clear the benchmark (22, 15, 28 errors; upper exact limits 5.16%, 3.84%, 6.26%). This is a strong same-fit comparison of locked pointwise decisions at the same *booked* cap; do not imply matching actual predictor rows or latency, or call it a test of the library's shipped sparsity. The 15 permutation tolerance rows also have the same signed and unsigned errors; the sign is part of the stated output, not a demonstrated source of extra signed-set failures here.
+
+## New check: low-cap conditional utility is not evidence for the more complex gate
+
+The two nonfocal P=2 examples are real: the frozen 65%-target contrast gate clears the pointwise 50%/10% criterion while the corresponding always-display decision is unresolved. **Split-half also clears it in both examples, and at higher coverage.** Dedicated-replicate counts from `c3.csv` and independently from `policies.csv.gz`:
+
+| Fixed permutation game at P=2 | Always, wrong / emitted | Split-half, wrong / emitted | 65%-target contrast, wrong / emitted |
+|---|---:|---:|---:|
+| ACS MLP raw | 54 / 640 | 25 / 518 | 13 / 415 |
+| German boosted raw | 18 / 250 | 8 / 216 | 5 / 172 |
+
+This explains more than trading coverage for risk. The per-cell frozen 65%-target contrast score cutoffs are 1.7768 and 2.3528, both >1, so the P=2 mean-minus-SE identity already predicts that these acceptances can only prune strict split-half agreements. No exceptions occur in the held-out exports across 7,680 and 3,000 evaluation attempts. The calibration-matched contrast thresholds are also >1; the matched contrast differs from split-half on only 1/7,680 and 3/3,000 acceptance decisions, respectively. The attempts are repeated draws on 640 and 250 independent units; do not use the larger numbers as an inferential sample size. `check_results_story.py` verifies the nestedness using `lock/calibration.json` and `results/exports/policies.csv.gz` from the pinned analysis commit. Interpret these cells as exploratory examples where abstention can satisfy the declared tolerance, not a rescue from a proved-unreliable baseline, evidence the stricter policy is optimal, or a reason to replace the focal head-to-head.
+
+I rechecked Goldwasser & Hooker App. E.1 against the updated text: their comparison uses StableSHAP's per-input mean realized sample count at convergence to set the corresponding uniformly allocated comparison, on Adult. Contrasting an ex ante cap, exact signed loss, and conditional display risk is justified. The updated Brief and positioning avoid a first equal-compute claim, and the low-cap finding strengthens the distinction between selective utility and superiority rather than narrowing the study to a favored selector.

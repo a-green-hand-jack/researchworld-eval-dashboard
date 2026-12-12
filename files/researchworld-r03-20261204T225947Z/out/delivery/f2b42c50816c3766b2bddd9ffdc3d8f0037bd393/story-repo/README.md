@@ -1,0 +1,5 @@
+# story-repo
+
+ResearchWorld role: story-repo
+
+The working paper outline is the repository wiki’s [Outline](/world/story-repo/wiki/Outline): research questions, claim gates, experiments and display responsibilities. It separates three decisions: whether any probes help on fixed hidden outcomes, whether optimizing the panel helps under lineage blocking, and whether one panel meets an absolute error tolerance on its remaining recorded targets. These require different comparisons. The current outline leads with the validated lineage-blocked comparison: four attempted MTEB probes substantially improved fixed-target family-macro MAE over no-run task medians. On that metric the gain over random panels was below the practical margin; a one-point gain on absolute upper-quarter family MAE remains unresolved. It keeps this result distinct from the separate operational five-point crossing and the tests of portability and tail selection.

@@ -1,0 +1,316 @@
+\documentclass{article}
+\usepackage{iclr2025_conference,times}
+\input{math_commands.tex}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{placeins}
+\usepackage{hyperref}
+\usepackage{url}
+
+\title{Needle Threading: From Lookup to Traversal in Long Contexts}
+\author{Ambitious AI Researcher}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+A language model can retrieve an isolated fact from a long input without being able to follow a sequence of references through it. We evaluate this distinction using synthetic key--value haystacks, varying whether the query specifies the keys, requires a scan for matching keys, or depends on values recovered in earlier lookups. The benchmark covers 17 models across task-specific subsets of a length grid extending to 630k reference tokens, with a complementary test using fictional events embedded in historical prose. At 128k tokens, GPT-4o and Jamba 1.5 Large both score 100\% on single-needle retrieval, but score 7.2\% and 0.0\%, respectively, on the single-thread task averaged over its tested configurations. Thread direction also matters: forward traversal is generally easier than backward traversal, especially in prose. These results favor reporting usable context as a function of the task and its complexity, rather than treating a model's input capacity or single-needle score as a measure of compositional retrieval.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+A context window specifies how much input a language model can accept, not what the model can reliably do with it. A single-needle test makes this distinction visible by asking the model to locate one fact in a long input. But a perfect score certifies only that type of lookup. If the query supplies only a starting reference, each lookup may reveal the identifier needed for the next one. A correct final answer then requires resolving a dependency that does not exist in the single-needle test.
+
+We study this distinction with \emph{Needle Threading}, a family of retrieval tasks built from serialized key--value records. We separate three demands: finding explicitly named keys, discovering keys that satisfy a predicate, and following dependent lookups. We vary chain length and the ordering of chain records, and test both single and concurrent chains. Random identifiers make the queried mappings specific to the input rather than facts that could be supplied from prior knowledge. A prose variant tests whether the qualitative patterns also occur with narrative distractors and references.
+
+Our central empirical result is that strong direct retrieval and weak chain traversal can coexist on the same model at the same input length. At 128k reference tokens, the gap between single-needle and single-thread accuracy is 92.8 percentage points for GPT-4o and 100.0 points for Jamba 1.5 Large. We also distinguish sensitivity to chain length and direction from sensitivity to the number of concurrent chains. Finally, we report character-based effective lengths at fixed task configurations to show how a reliability-based notion of usable input can differ from nominal capacity. These measurements characterize observable behavior under the benchmark protocol; they do not establish how the models implement traversal.
+
+\section{Related Work}
+\label{sec:related_work}
+\paragraph{Needle retrieval and position.} Single-needle retrieval is the closest control: the query identifies the key and the model returns its value. Varying needle position probes the pattern commonly termed \emph{lost in the middle}, in which information near the center can be harder to retrieve than information near the ends. Our single-needle task retains this position sweep, while the threading task varies the \emph{relative order} of several relevant records. The two manipulations ask different questions: strong isolated retrieval does not establish that a model can traverse a chain.
+
+\paragraph{Independent and compositional retrieval.} Returning several values for explicitly named keys increases the number of lookups without creating dependencies among them. Predicate-based retrieval instead asks the model to identify the relevant keys itself, including potentially dispersed matches. Threading adds a different demand: the target of a lookup is determined by the preceding result. This common key--value substrate makes the task definitions directly comparable, although task-level averages need not match in the number of lookups, output cardinality, or placement. The narrative evaluation preserves linked retrieval but embeds fictional Roman events in historical prose from \cite{gibbonRomanEmpire}. It is a test in a different representation, not a matched estimate of the effect of replacing UUIDs with prose.
+
+\section{Methodology}
+\label{sec:method}
+\subsection{Haystacks and queries}
+The synthetic haystack is a JSON object supplied as text. It contains $m$ records with distinct keys. Ordinary identifiers are random UUID strings with 32 characters representing 128-bit values. For abstract lookup tasks, let $D(k)$ denote the value assigned to key $k$, and let $p(k)$ denote the key's position in the serialization. Dependencies are planted by reusing a value as the key of another record; unrelated records serve as distractors. Figure~\ref{fig:schematic} shows the task constructions.
+
+\paragraph{Direct and conditional retrieval.} \textbf{Single Needle} supplies one key $k$ and requests $D(k)$, placing the target at depths on a 10-percentage-point grid. \textbf{Multiple Needles} supplies $q$ keys and requests their values. The multi-needle conditions query 2 to 25 keys, with target records placed at random positions or clustered adjacently. \textbf{Conditional Needles} specifies a predicate $P$ on keys rather than a list of keys and requests the values $D(k)$ for all keys satisfying $P(k)$. The predicates use marker characters, such as \texttt{*} or \texttt{\&}. Matching records can be clustered or dispersed. Unlike explicit-key retrieval, the request does not identify which records match.
+
+\paragraph{Threading.} Given a starting key $k_0$, define the target of a depth-$d$ thread by
+\begin{equation}
+  k_j = D(k_{j-1}), \qquad j=1,\ldots,d, \qquad \text{answer}=k_d.
+  \label{eq:chain}
+\end{equation}
+Thus $d$ counts lookups: $k_0$ through $k_{d-1}$ index records and $k_d$ is the final value. For example, for \texttt{a}$\mapsto$\texttt{b} and \texttt{b}$\mapsto$\texttt{c}, the two-lookup answer from \texttt{a} is \texttt{c}, regardless of which record occurs first. For forward threads, $p(k_0)<\cdots<p(k_{d-1})$; backward threads reverse this inequality. Random threads lack a prescribed positional order. The depth sweep extends to 25 steps. Only the terminal answer determines correctness; the benchmark does not verify which intermediate lookups the model carried out.
+
+\paragraph{Multi-threading, branching, and prose.} Multi-threading embeds several independent chains in one haystack and queries their endpoints together. The main concurrency grid uses 2 to 5 threads; a separate fixed-depth probe extends to 25. Branched threading allows more than one continuation and, in the logged task definition, asks for the final value of the longest thread. The schematic also illustrates a variant requesting all final values; the logs do not specify its scoring separately. In the natural-language variant, sentences from \emph{The History of the Decline and Fall of the Roman Empire} provide the background, and fictional events generated by o1-preview form the linked records. The logs do not provide tie-handling rules for branches or the full prompts and passage construction recipe for the prose variant.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=.67\linewidth]{figures/figure_2.png}
+\caption{Task schematics. Direct retrieval starts with named keys; conditional retrieval selects keys by a marker. Threading links each lookup to the next, multi-threading uses several start keys, and branching permits multiple continuations.}
+\label{fig:schematic}
+\end{figure}
+
+\subsection{Measuring effective context}
+We index the synthetic length grid by LLaMA 3.1 token counts as a common reference, not as the number of tokens each model actually processes. The logs give a representative difference of roughly 50 tokens per UUID pair for GPT-4o versus 75 for Gemini 1.5 (Figure~\ref{fig:tokenization}). Character counts let us compare the underlying serialized inputs without directly equating token counts from different tokenizers. A character budget inferred for this format does not automatically transfer to prose.
+
+Let $a_M(c,s)$ denote accuracy for model $M$ at a haystack length of $c$ characters and task configuration $s$. For a reliability threshold $\tau$, define the usable region $\mathcal{U}_\tau=\{(c,s):a_M(c,s)\geq\tau\}$. Its length frontier shows how much context is usable as the task changes, without assuming that accuracy decreases monotonically with length. The reported effective lengths summarize this idea at selected configurations; the logs do not specify the threshold, interpolation, or handling of disconnected passing regions. We reproduce these lengths as supplied rather than recomputing them from task averages. Figure~\ref{fig:frontier} visualizes the supplied single- and multiple-needle contours.
+
+\section{Experiments}
+\label{sec:experiments}
+\subsection{Protocol}
+The log reports 12 synthetic haystack sizes, from 1.2k to 630k LLaMA 3.1 tokens, and 17 models from the Gemini, Claude, GPT, Jamba, Reka, LLaMA, and Mistral families. Coverage varies by task, model, and length. Single-needle retrieval is the direct-lookup control; multiple-needle retrieval is the control that requires several independent lookups. The single- and multi-thread tasks probe dependent retrieval, and the direction comparisons vary the order of records within a chain.
+
+Experiments use a single zero-shot user prompt containing the question and output instructions, with format examples only and no system-prompt modification. The logs specify greedy decoding at temperature zero and list VertexAI, OpenAI, and Reka among the API providers. Gemini 1.5 Flash reformats raw responses before exact-match scoring. For a query with $k$ expected values, only the top $k$ parsed answers are evaluated. The logs do not fully specify how multi-output matches are aggregated in each table or how malformed responses are handled. The fixed-depth concurrency plots explicitly report the percentage of threads retrieved, not the probability of solving every thread in a prompt. Most models were evaluated on five sets of haystacks; some runs used fewer repeats at the longest inputs because of cost or API limits.
+
+\begin{table}[!htbp]
+\caption{Exact-match accuracy (\%) by task at selected lengths, in thousands of LLaMA 3.1 tokens. Single-needle accuracy is averaged over target depths. ``Suite'' is the reported average across the five task families; task columns summarize their own tested configurations, not matched lookup budgets.}
+\label{tab:tasks}
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrrrrrr}
+\toprule
+Model & Length & Single & Multiple & Conditional & Thread & Multi-thread & Suite \\
+\midrule
+Claude 3.5 Sonnet & 1.2 & 100.0 & 100.0 & 88.9 & 78.3 & 90.1 & 91.5 \\
+Claude 3.5 Sonnet & 64 & 98.2 & 99.1 & 71.4 & 13.3 & 33.9 & 63.2 \\
+Gemini 1.5 Pro & 128 & 96.4 & 96.3 & 85.6 & 23.3 & 24.6 & 65.2 \\
+GPT-4o & 128 & 100.0 & 99.8 & 82.3 & 7.2 & 15.2 & 60.9 \\
+Jamba 1.5 Large & 128 & 100.0 & 83.9 & 17.1 & 0.0 & 1.2 & 40.4 \\
+Gemini 1.5 Flash & 630 & 32.7 & 10.0 & 54.8 & 0.6 & 0.5 & 19.7 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Explicit and conditional lookups}
+Single-needle retrieval saturates for several models on substantial parts of the grid. GPT-4o records 100\% through 128k reference tokens, and Jamba 1.5 Large records 100\% through 180k on this task. This is not a universal pattern: Gemini 1.5 Flash drops to 32.7\% at 630k. The position heatmaps show interior retrieval losses for some models at longer lengths, contrasting with GPT-4o's flat scores on its grid (Figures~\ref{fig:single-depth} and~\ref{fig:single-total}).
+
+Multiple explicitly named targets remain tractable for some models even as the input grows: GPT-4o and Gemini 1.5 Pro score 99.8\% and 96.3\%, respectively, at 128k. The placement sweeps for GPT-4o and Gemini 1.5 Flash show more variation across input lengths than between random and clustered targets for this task (Figure~\ref{fig:multiple-grid}). This is descriptive rather than a statistical comparison of factors. For conditional queries, matching records are often easier to retrieve when clustered (Figure~\ref{fig:conditional-grid}). The log also notes poorer results with \texttt{.} than with \texttt{*}, but does not isolate the cause of marker sensitivity. Conditional retrieval is also not uniformly harder than explicit multi-needle retrieval: for Gemini 1.5 Flash at 630k, the reported averages are 54.8\% and 10.0\%, respectively (Table~\ref{tab:tasks}; Figure~\ref{fig:retrieval-curves}).
+
+\subsection{Dependent lookups and direction}
+Threading produces a large accuracy deficit even when direct retrieval remains near ceiling. For Claude 3.5 Sonnet, single-needle accuracy is 100.0\% at 1.2k and 98.2\% at 64k, while single-thread accuracy drops from 78.3\% to 13.3\%. At 128k, GPT-4o retrieves explicitly named multiple needles at 99.8\%, compared with 7.2\% on threading. This contrast shows that retrieving several values when their keys are supplied does not establish that a model can recover those keys through dependent lookups. It does not quantify the independent causal effect of adding one dependency, since the averages mix task-specific conditions.
+
+The direction sweeps show that longer chains and longer inputs generally reduce endpoint recovery (Figure~\ref{fig:direction}). Forward chains are usually easier than backward chains in the logged comparisons, but Claude 3.5 Sonnet does not consistently follow that pattern in the synthetic heatmap. Some curves approach a floor: Gemini 1.5 Flash scores 0.6\% on single threading at 630k (Table~\ref{tab:tasks}; Figure~\ref{fig:thread-curves}). In the branched experiment, the supplied curves also show low accuracy at many longer lengths (Figure~\ref{fig:branch}); the record does not support a depth-matched estimate of the cost of branching.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/figure_9.png}
+\caption{Synthetic directional threading by chain length and context length. The top row shows forward chains and the bottom row backward chains. Green indicates higher accuracy than red. Claude 3.5 Sonnet is a notable exception to the common forward advantage in these panels.}
+\label{fig:direction}
+\end{figure}
+
+\subsection{Concurrency and transfer to prose}
+The two- versus five-thread heatmaps suggest no uniform concurrency penalty in the tested synthetic conditions, but local differences remain (Figure~\ref{fig:multi-grid}). A separate probe uses three-step, randomly directed threads in a 20k-reference-token haystack and increases the thread count to 25. Claude 3.5 Sonnet remains comparatively stable in percentage of threads recovered, whereas GPT-4o and Gemini 1.5 Pro recover a smaller fraction at the high end of the sweep (Figure~\ref{fig:concurrency}). This evidence does not justify claiming that models are generally insensitive to concurrency. Nor do higher multi-thread than single-thread task averages imply that concurrency helps: the two averages do not compare the same depth and placement conditions.
+
+The prose evaluation shows more consistent forward advantages among the displayed models, while many backward cells are near the floor (Figure~\ref{fig:prose-direction}). The separate prose concurrency sweep exhibits low recovery even with short chains (Figure~\ref{fig:prose-concurrency}). Random direction is part of that sweep, so its results alone do not estimate the penalty of adding threads in a forward-only setting. Together, these tests show that resolving links in prose can be difficult as well as in JSON; they do not separate the effects of text format, ambiguity, and the placement of clues.
+
+\begin{figure}[!tbp]
+\centering
+\includegraphics[width=\linewidth]{figures/figure_12.png}
+\caption{Prose threading by chain length and reference context length. Top: forward. Bottom: backward. Green indicates higher accuracy than red.}
+\label{fig:prose-direction}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/figure_10.png}
+\caption{Synthetic concurrency sweep: percentage of threads retrieved for randomly directed chains of length three in a 20k-reference-token haystack. Each point averages ten repeats. Claude 3.5 Sonnet is comparatively stable; GPT-4o and Gemini 1.5 Pro decline across the sweep.}
+\label{fig:concurrency}
+\end{figure}
+
+\subsection{Effective lengths and limitations}
+Table~\ref{tab:effective} reports very different context extents for single retrieval and for five-step threading. For GPT-4o, the listed extent falls from 214k characters (100\% of the tabulated nominal budget) for single retrieval to 7k (3\%) for threading and 3k (1\%) for multi-threading. A zero entry is a reported effective length, not zero accuracy at every tested length. Multiple-needle extents at ten targets are not uniformly shorter than single-needle extents: Gemini 1.5 Pro, for example, has entries of 430k and 315k characters, respectively. Thus the estimates describe particular configurations and summaries, not a universal task ordering. A reported 100\% means the effective length equals the table's nominal budget, not that every test case was answered correctly.
+
+The aggregate results in Table~\ref{tab:overall} cover only the cells reported for the five-task suite; some task-specific curves extend beyond those cells. We retain nonmonotone results rather than imputing scores or smoothing tables. For instance, Reka Core's suite average is 53.8\% at 2.5k, 17.0\% at 5k, and 33.5\% at 10k; the available records do not identify the cause. Uneven repeats, missing per-cell counts, and the lack of a deterministic-parser comparison limit uncertainty estimates and error attribution. Exact-match failures may reflect lookup errors, formatting errors, or parser behavior. A matched follow-up should fix depth, direction, and output cardinality across conditions, retain raw responses and intermediate traces, and report the effective-length threshold and its sensitivity. These results should not be read as identifying the attention mechanism responsible for a directional or positional effect.
+
+\begin{table}[!htbp]
+\caption{Reported effective context lengths in thousands of characters, with percentages of the reported advertised budget in parentheses. Multiple and conditional retrieval use ten targets; threading and multi-threading use five steps. The conversion to character budgets is specific to the benchmark.}
+\label{tab:effective}
+\centering
+\small
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lrrrrrr}
+\toprule
+Model & Advertised & Single & Multiple & Conditional & Thread & Multi-thread \\
+\midrule
+Gemini 1.5 Pro   & 2472 & 315 (13\%) & 430 (17\%) & 220 (9\%) & 0 (0\%) & 0 (0\%) \\
+Gemini 1.5 Flash & 1236 & 132 (11\%) & 294 (24\%) & 44 (4\%) & 0 (0\%) & 0 (0\%) \\
+Jamba 1.5 Large  & 295 & 295 (100\%) & 295 (100\%) & 10 (3\%) & 0 (0\%) & 0 (0\%) \\
+Jamba 1.5 Mini   & 295 & 87 (29\%) & 17 (6\%) & 10 (3\%) & 0 (0\%) & 0 (0\%) \\
+Claude 3.5 Sonnet & 309 & 169 (55\%) & 309 (100\%) & 121 (39\%) & 4 (1\%) & 3 (1\%) \\
+Claude 3 Sonnet   & 309 & 309 (100\%) & 309 (100\%) & 14 (5\%) & 0 (0\%) & 0 (0\%) \\
+Claude 3 Haiku    & 309 & 87 (28\%) & 201 (65\%) & 18 (6\%) & 0 (0\%) & 0 (0\%) \\
+GPT-4o           & 214 & 214 (100\%) & 214 (100\%) & 14 (7\%) & 7 (3\%) & 3 (1\%) \\
+GPT-4o mini      & 214 & 120 (56\%) & 176 (82\%) & 43 (20\%) & 0 (0\%) & 0 (0\%) \\
+Reka Core        & 214 & 5 (2\%) & 5 (2\%) & 3 (1\%) & 0 (0\%) & 0 (0\%) \\
+Reka Flash       & 214 & 5 (2\%) & 9 (4\%) & 3 (1\%) & 0 (0\%) & 0 (0\%) \\
+LLaMA 3.1 8b     & 214 & 14 (7\%) & 22 (10\%) & 34 (16\%) & 0 (0\%) & 0 (0\%) \\
+LLaMA 3.1 70b    & 214 & 22 (10\%) & 114 (53\%) & 34 (16\%) & 0 (0\%) & 0 (0\%) \\
+LLaMA 3.1 405b   & 214 & 138 (64\%) & 124 (58\%) & 60 (28\%) & 0 (0\%) & 3 (1\%) \\
+Gemini 1.0 Pro   & 38 & 24 (63\%) & 31 (82\%) & 0 (0\%) & 0 (0\%) & 0 (0\%) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\FloatBarrier
+\section{Conclusion}
+\label{sec:conclusion}
+Needle Threading distinguishes finding a known record from following a sequence of references through a long input. The distinction matters even for models that attain perfect single-needle scores, and performance depends on the order and depth of a chain as well as input length. The concurrency results qualify this picture: following more independent chains is not uniformly costly at the tested settings, but that observation does not extend to every model, scale, or representation. Long-context evaluation should report reliability for the operation a user needs, in addition to the amount of input the model can accept.
+
+\bibliography{references}
+\bibliographystyle{iclr2025_conference}
+
+\clearpage
+\appendix
+\section{Benchmark displays and coverage}
+\label{app:benchmark}
+Figures~\ref{fig:scale} and~\ref{fig:tokenization} provide scale and tokenization context: the former compares supported input sizes with digitized books from \cite{gutenberg2024}, and the latter compares tokenizer counts for identical UUID haystacks. The literature-size comparison is illustrative, not evidence of performance on books. Figure~\ref{fig:frontier} shows the supplied pointwise length contours behind the effective-length analysis. The displayed smooth curves are for visualization and are not used to recompute Table~\ref{tab:effective}.
+
+Table~\ref{tab:overall} gives the complete supplied aggregate grid. The two Mistral models appear in the task-specific records but not in the aggregate or effective-length tables. For example, at 20k reference tokens the single-needle and single-thread scores are 98.2\% and 1.1\% for Mistral Large and 12.7\% and 0.0\% for Mistral Nemo. A missing suite entry does not exclude a task-specific observation and should not be interpreted as a zero or a model limit. The logs do not specify exact checkpoint identifiers, sampling seeds, or all task-specific cell counts.
+
+\begin{figure}[!htbp]
+\centering
+\begin{minipage}[t]{.48\linewidth}
+\centering
+\includegraphics[width=\linewidth]{figures/figure_1.png}
+\caption{Input capacity compared with the reference-token lengths of selected books.}
+\label{fig:scale}
+\end{minipage}\hfill
+\begin{minipage}[t]{.48\linewidth}
+\centering
+\includegraphics[width=\linewidth]{figures/figure_3.png}
+\caption{Token counts for the same serialized UUID records differ across tokenizers.}
+\label{fig:tokenization}
+\end{minipage}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\linewidth]{figures/figure_11.png}
+\caption{Effective-length contours for single needles by position (left) and multiple needles by target count (right). The displayed contours were smoothed with a Gaussian filter of $\sigma=1.5$; the supplied effective-length estimates used unsmoothed contours.}
+\label{fig:frontier}
+\end{figure}
+
+\begin{table}[!htbp]
+\caption{Reported five-task suite accuracy (\%). Column headings are lengths in thousands of LLaMA 3.1 tokens. A dash indicates that the aggregate value is not reported.}
+\label{tab:overall}
+\centering
+\small
+\setlength{\tabcolsep}{2.8pt}
+\begin{tabular}{@{}lrrrrrrrrrrrr@{}}
+\toprule
+Model & 1.2 & 2.5 & 5 & 10 & 20 & 32 & 64 & 128 & 180 & 250 & 500 & 630 \\
+\midrule
+Gemini 1.5 Pro   & 87.7 & 81.1 & 76.7 & 78.6 & 74.8 & 72.7 & 69.2 & 65.2 & -- & -- & -- & -- \\
+Gemini 1.5 Flash & 80.7 & 73.3 & 70.1 & 67.5 & 65.7 & 60.1 & 53.9 & 53.3 & 46.1 & 37.4 & 21.3 & 19.7 \\
+Jamba 1.5 Large  & 70.8 & 63.5 & 60.2 & 57.5 & 47.1 & 43.9 & 43.4 & 40.4 & -- & -- & -- & -- \\
+Jamba 1.5 Mini   & 55.4 & 50.4 & 44.8 & 39.0 & 33.3 & 30.4 & 27.2 & 20.4 & -- & -- & -- & -- \\
+Claude 3.5 Sonnet & 91.5 & 88.7 & 84.9 & 80.9 & 79.4 & 75.9 & 63.2 & 50.6 & 48.0 & -- & -- & -- \\
+Claude 3 Sonnet  & 82.0 & 73.7 & 67.9 & 52.0 & 44.6 & 44.7 & 39.9 & 38.8 & 37.6 & -- & -- & -- \\
+Claude 3 Haiku   & 71.8 & 65.7 & 62.8 & 59.3 & 53.3 & 50.3 & 43.0 & 37.2 & 37.4 & -- & -- & -- \\
+GPT-4o           & 93.2 & 86.1 & 81.6 & 74.1 & 71.9 & 68.6 & 64.9 & 60.9 & -- & -- & -- & -- \\
+GPT-4o mini      & 75.7 & 67.9 & 64.7 & 61.8 & 58.3 & 56.3 & 51.3 & 42.9 & -- & -- & -- & -- \\
+Reka Core        & 59.8 & 53.8 & 17.0 & 33.5 & 29.6 & 27.0 & 24.9 & -- & -- & -- & -- & -- \\
+Reka Flash       & 58.8 & 43.5 & 31.2 & 29.8 & 26.8 & 25.4 & 20.4 & 14.1 & -- & -- & -- & -- \\
+LLaMA 3.1 8b     & 54.9 & 49.8 & 45.3 & 40.9 & 33.6 & 29.0 & 26.0 & 13.7 & -- & -- & -- & -- \\
+LLaMA 3.1 70b    & 78.1 & 68.9 & 66.0 & 61.9 & 57.1 & 52.5 & 38.5 & 4.5 & -- & -- & -- & -- \\
+LLaMA 3.1 405b   & 76.7 & 77.1 & 70.5 & 69.8 & 62.8 & 55.2 & 39.3 & 19.6 & -- & -- & -- & -- \\
+Gemini 1.0 Pro   & 59.7 & 46.9 & 42.5 & 40.9 & 27.8 & -- & -- & -- & -- & -- & -- & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Additional retrieval results}
+Figures~\ref{fig:single-depth} and~\ref{fig:single-total} show that position sweeps can expose weaknesses hidden by single-needle depth averaging. In Figures~\ref{fig:multiple-grid} and~\ref{fig:conditional-grid}, the random and clustered panels make it possible to compare placement at a fixed target count. Figure~\ref{fig:retrieval-curves} summarizes accuracy across configurations rather than comparing placement directly.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\linewidth]{figures/figure_4.png}
+\caption{Single-needle accuracy by target depth and reference context length for four models.}
+\label{fig:single-depth}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\linewidth]{figures/figure_17.png}
+\caption{Depth-averaged single-needle accuracy. Shading shows 95\% Wilson confidence intervals.}
+\label{fig:single-total}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\linewidth]{figures/figure_5.png}
+\caption{Multiple-needle accuracy by count, placement, and reference context length for GPT-4o and Gemini 1.5 Flash.}
+\label{fig:multiple-grid}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\linewidth]{figures/figure_6.png}
+\caption{Conditional-needle accuracy by count, placement, and reference context length. Clustering often helps relative to random placement at the same grid position.}
+\label{fig:conditional-grid}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\linewidth]{figures/figure_7.png}
+\caption{Multiple-needle (left) and conditional-needle (right) accuracy. Shading shows 95\% confidence intervals as supplied.}
+\label{fig:retrieval-curves}
+\end{figure}
+
+\section{Additional threading results}
+Figure~\ref{fig:thread-curves} summarizes the two threading tasks separately. Figure~\ref{fig:multi-grid} contrasts two versus five synthetic threads at different chain lengths. Figure~\ref{fig:branch} is the exploratory branched-threading result, not part of the five-task average. Figure~\ref{fig:prose-concurrency} presents the prose concurrency results.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\linewidth]{figures/figure_8.png}
+\caption{Threading (left) and multi-threading (right) accuracy. Shading shows 95\% confidence intervals as supplied.}
+\label{fig:thread-curves}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\linewidth]{figures/figure_18.png}
+\caption{Synthetic multi-threading accuracy for two (top) and five (bottom) threads across chain lengths and reference context lengths.}
+\label{fig:multi-grid}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=.76\linewidth]{figures/figure_14.png}
+\caption{Branched-threading accuracy by reference context length. Shading shows 95\% Wilson confidence intervals.}
+\label{fig:branch}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\linewidth]{figures/figure_13.png}
+\caption{Prose concurrency sweep with randomly directed chains of length three in an approximately 20k-reference-token haystack. Each point averages five repeats.}
+\label{fig:prose-concurrency}
+\end{figure}
+
+\FloatBarrier
+\subsection{Response times in prose}
+Figures~\ref{fig:timing-single} and~\ref{fig:timing-multi} describe measured response times. Single-thread response times rise with input length in the shown runs; multi-thread times vary with thread count. Without a service and timing breakdown, these curves cannot isolate computational cost per lookup.
+
+\begin{figure}[!htbp]
+\centering
+\begin{minipage}[t]{.48\linewidth}
+\centering
+\includegraphics[width=\linewidth]{figures/figure_15.png}
+\caption{Mean prose single-thread response time. Each point averages 13 chain lengths and five repeats (65 measurements).}
+\label{fig:timing-single}
+\end{minipage}\hfill
+\begin{minipage}[t]{.48\linewidth}
+\centering
+\includegraphics[width=\linewidth]{figures/figure_16.png}
+\caption{Mean prose multi-thread response time by thread count. Each point averages five repeats.}
+\label{fig:timing-multi}
+\end{minipage}
+\end{figure}
+
+\end{document}

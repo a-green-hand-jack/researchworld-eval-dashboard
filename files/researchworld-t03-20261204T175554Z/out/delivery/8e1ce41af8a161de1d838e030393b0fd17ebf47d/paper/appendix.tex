@@ -1,0 +1,67 @@
+\section{Data, fitting and reference checks}\label{app:exact}
+\paragraph{Frozen settings.} German labels are positive for the UCI code 2 (bad credit), Pima labels for \texttt{tested\_positive}, and ACS labels for \texttt{PINCP}>50{,}000 as in ACSIncome. ACS retains age $>16$, income $>100$, weekly hours $>0$ and person weight $\ge1$; the relationship column in 2024 is \texttt{RELSHIPP} rather than legacy \texttt{RELP}. We use the packaged ACSIncome postprocessor and do not drop features or reweight the resulting data. For Pima we keep the recorded zero values. German nominal codes are indexed in sorted order; for boosted trees all raw codes are passed as numeric values (not a native categorical splitter). The MLP standardizes continuous columns with training statistics and one-hot encodes nominal columns (including ACS schooling and occupation; unseen levels map to all zeros). The raw categorical column, not a dummy, is the Shapley player.
+
+The booster uses XGBoost histogram trees, at most 350 rounds, depth 4, learning rate 0.06, minimum child weight 3, row and column subsampling 0.9 and $\ell_2$ coefficient 2. It selects the round by validation log loss with patience 25. The neural score is the output logit of an MLP with 48 ReLUs, Adam, batch size 128, initial learning rate 0.001, and scikit-learn penalty parameter $\alpha=0.01$. We select weights by validation log loss (improvement $>10^{-4}$, patience 12, at most 120 epochs). Model and solver seeds, case and donor IDs, hyperparameters and source hashes are in the artifact. Split seeds are 5532 (German), 5533 (CA), 5534 (TX), and 5535 (Pima); model seed is split seed plus 901. Background number $k\in\{0,1,2,3\}$ uses split seed plus $400+k$. Solver draws use a seed sequence of a common integer, the split seed, processed row index, solver index, cap, and replicate index. Separate datasets and cases therefore do not share a schedule; the two model families within a case do.
+
+\paragraph{Exact games.} Standard Shapley linearity permits donor-wise averaging, because $v=|B|^{-1}\sum_b v_b$. A raw feature with the same value in $x$ and $b$ cannot affect $v_b(S)$, no matter what other features are present. In a random permutation, deleting these inactive features leaves a uniform permutation of the remaining features; thus their removal preserves each active feature's expected marginal effect. On the German MLP this yields a reduced exact game for each donor and case. Its logits are evaluated by walking through masks in Gray-code order, updating just one feature's first-layer contribution at a time. The predictor uses float64 exported weights for masked and unmasked scoring; boosted-tree raw predictions use XGBoost's output. Original raw features (including nominal codes) each occupy one TreeSHAP input column.
+
+Reference efficiency is checked for every calibration and audit row and background. We cross-check TreeSHAP against direct enumerations and the neural hybrid oracle against forming and scoring raw hybrid rows. The independent verification script refits the predictors, constructs direct hybrid matrices and obtains exact coefficients by solving the full Shapley-weighted projection (using its analytic Gram matrix) rather than using the marginal sum. It checks two case--background pairs per cell: the first audit row on the primary background (index 0) and the second audit row on alternate index 2. Across these 16 comparisons, the largest absolute feature-wise difference is \MaxVerify{} logits. Separately, across all calibration and audit rows, all cells and all four backgrounds, the maximum efficiency residual is \MaxEff{} logits.
+
+\paragraph{Reason-margin condition.} With $\epsilon=\norm{\hat\phi-\phi}_\infty$, the estimated magnitude of the true leader is at least $|\phi|_{(1)}-\epsilon$; all competing magnitudes are at most $|\phi|_{(2)}+\epsilon$. If $2\epsilon<\Delta$, the first bound strictly exceeds the second. Moreover $\epsilon<\Delta/2\le|\phi|_{(1)}/2$, so the leading sign cannot flip. This sufficient condition is not necessary; e.g., large error on a distant runner-up may leave the leader unchanged. We check that no outcome satisfying the bound contradicts it, with the stated numerical ambiguity tolerance.
+
+\section{Sensitivity to background size}\label{app:bgsize}
+This follow-up was specified after inspecting the primary 32-row comparison, before computing any additional sizes. In each cohort we preserved the order of each of the four original 32-row backgrounds. We separately extended each by 96 unused training rows drawn uniformly without replacement, using seed sequence $(31459,\text{split seed},\text{draw index})$. The four schedules may overlap with each other. We computed exact Shapley values on each schedule's prefixes at 8, 16, 32, 64 and 128 donors by linearity, accumulating exact values on the nonoverlapping blocks at their row-count weights. The original predictors were refitted with the same seeds and verified to recover the stored audit logits. At size 32 the maximum absolute feature-wise difference from the stored exact reference was \BgSweepAnchorMax{} logits across all audit rows; the maximum efficiency residual over all five sizes was \BgSweepEffMax{} logits. The eight supplemental cells used \BgSweepMinutes{} process CPU minutes on the same hardware class, including refitting and checking.
+
+\begin{table}[!htbp]
+\caption{Exact-game signed reason disagreement (\%) for primary versus alternate backgrounds of equal size, averaging three paired swaps per audit row. The last column gives the change from 32 to 128 donors in percentage points, with paired pointwise 95\% case-bootstrap intervals. The intervals condition on the four nested schedules rather than resampling backgrounds.}\label{tab:bgsize}
+\centering\small\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llrrrrrr}\toprule
+Cohort & Model & 8 & 16 & 32 & 64 & 128 & 128 minus 32 [95\% CI]\\\midrule
+\AuditRows{background_size}
+\bottomrule\end{tabular}
+\end{table}
+
+\section{Solver and resource details}\label{app:solvers}
+For the two weighted regressions, every interior sample is a binary coalition row $z$, and the coefficient vector minimizes weighted squared error to $v_x(z)-v_x(\varnothing)$ subject to its sum being $v_x([d])-v_x(\varnothing)$. The full Shapley kernel at size $s$ is proportional to $[\binom{d}{s}s(d-s)]^{-1}$. Our Kernel sampling follows the SHAP 0.51 optimized design: enumerate outer paired sizes when their budget shares can fill them, sample remaining sizes by the adjusted kernel mass, retain complements outside the middle layer, and reweight duplicate draws by multiplicity. The sampling loop fills the cap rather than stopping after a fixed-size pseudorandom buffer. Kernel--10 shares these exact samples and selects support via a weighted augmented LARS path, then refits subject to the same sum on that support. The solver reports rank shortfalls (minimum-norm output, no retries) and records LARS degeneracy warnings instead of deleting runs.
+
+For LeverageSHAP, individual leverage mass is proportional to $\binom{d}{s}^{-1}$. Following the deterministic-count variant in \citet{musco2025leverage}, we choose strata counts by saturating outer layers and allocating remaining pairs by their leverage mass, rounding the fractional allocations by largest remainder to fill the cap. In each stratum we sample complement pairs without replacement (in the middle layer a pair has one canonical representative). We weight using the Shapley kernel divided by the actual post-rounding stratum inclusion probability. We make no Bernoulli-sampling theorem claim for this variant. Permutation takes $\lfloor q/[2(d-1)]\rfloor$ uniform orders and their reversals, sharing the endpoints. Each individual path differences consecutive games and assigns the deltas by the order. Across paths, duplicate coalitions are cached but not recycled into more sampled paths; neither a short path nor an over-budget fit is substituted. The query caps are matched limits, not equal realized work. Case-level logs record both the assigned path slots and distinct queries; when enumeration fits, the exact path is chosen instead of stochastic sampling for all three methods.
+
+\begin{table}[h]
+\caption{Uncached per-row median CPU wall time (ms) during the attribution call. Interior caps are $80$ for K/L/P, and $640$ for the second Leverage column. Each cell times three warm measurements on each of 24 audit rows; common baseline and TreeSHAP setup are excluded. TreeSHAP has no stochastic cap. Hardware and implementation matter; the times are not serving latency guarantees.}\label{tab:latency}
+\centering\small
+\begin{tabular}{llrrrrr}\toprule
+Cohort & Model & Kernel & Leverage & Permutation & L (640) & TreeSHAP\\\midrule
+\AuditRows{latency}
+\bottomrule\end{tabular}
+\end{table}
+
+All cells ran one CPU thread each, in separate jobs capped at 2.5--2.7 GB RAM, on Intel Xeon Gold 6230 CPUs. The eight main cells used \CpuMinutes{} process CPU minutes in total, inclusive of loading, fitting, explanation, checks, and uncached timings but excluding download, pilots, independent verification, and report generation. Hardware may yield different durations. The artifact separates preflight failures and dependency/setup attempts from the eight measured cells and provides commands and observed durations for reproduction.
+
+\begin{table}[h]
+\caption{Held-out coverage / wrong among released, in percent, for the three calibration-selected gates on LeverageSHAP at total cap 80. The intervals and all other caps are in \texttt{policy.csv}.}\label{tab:gatevalues}
+\centering\small
+\begin{tabular}{llrrr}\toprule
+Cohort & Model & Single margin & Split mean margin & Split confirmation\\\midrule
+\AuditRows{policy}
+\bottomrule\end{tabular}
+\end{table}
+
+\section{Complete budget grid}\label{app:grid}
+All table entries except query counts are percentages. Wrong = wrong signed reason; brackets are pointwise 95\% case-bootstrap intervals. Agree = two independent runs name the same nonzero signed reason. Wrong $\cap$ agree is the joint probability; dividing by agree gives the conditional rate (the CSVs give both plus intervals). Top-3 is mean fraction of exact top-three unsigned features returned. RE is median across audit cases of the within-case median relative $\ell_2$ error. Rank shortfall is the proportion of regressions without the full constrained rank on their fitted support. Q = mean number of unique interior values, rounded to the nearest integer (separate slot counts in the data). The CSVs also give first-seed exact binomial intervals, paired policy/solver differences, all gap-bin summaries, and every measured background swap.
+
+\newcommand{\grid}[3]{\begin{table}[!htbp]\centering\small\setlength{\tabcolsep}{4pt}
+\caption{#1, #2. Same fixed game, 24 seeds per audit case.}\begin{tabular}{lrrrrrrrr}\toprule
+Solver & Cap & Wrong [95\% CI] & Agree & Wrong $\cap$ agree & Top-3 & RE & Rank fail & Q\\\midrule
+\AuditRows{grid_#3}
+\bottomrule\end{tabular}\end{table}}
+\grid{German Credit}{boosted trees}{german_tree}
+\grid{German Credit}{MLP}{german_neural}
+\clearpage
+\grid{ACS California}{boosted trees}{acs_ca_tree}
+\grid{ACS California}{MLP}{acs_ca_neural}
+\clearpage
+\grid{ACS Texas}{boosted trees}{acs_tx_tree}
+\grid{ACS Texas}{MLP}{acs_tx_neural}
+\clearpage
+\grid{Pima Diabetes}{boosted trees}{diabetes_tree}
+\grid{Pima Diabetes}{MLP}{diabetes_neural}

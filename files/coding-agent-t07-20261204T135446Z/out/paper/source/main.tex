@@ -1,0 +1,158 @@
+\documentclass{article}
+\usepackage[main]{neurips_2026}
+\usepackage[T1]{fontenc}
+\usepackage{microtype,graphicx,booktabs,amsmath,amssymb,amsthm,xcolor}
+\usepackage[hidelinks]{hyperref}
+\newtheorem{proposition}{Proposition}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Var}{\operatorname{Var}}
+\newcommand{\Cov}{\operatorname{Cov}}
+\DeclareMathOperator{\logit}{logit}
+\newcommand{\pp}{\,\mathrm{pp}}
+\input{generated/numbers}
+\title{Small Panels for LLM Evaluation: Unbiased Scores Do Not Guarantee Reliable Ranks}
+\author{Anonymous Authors}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Historical item-level results can make LLM evaluations cheaper, but prediction errors that are small on average can still reverse the order of closely matched models. We study shared, randomized test panels for estimating finite-benchmark accuracy. We use historical correctness profiles and local model contrasts to group items into balanced strata, sample one item per stratum, and correct predictions of unsampled performance using residuals from independently sampled strata. The resulting estimator is exactly design-unbiased for any fixed target response vector, including targets stronger than all source models. Across \NBench{} public binary score matrices, a 32-item panel reduced mean absolute error versus uniform sampling by about 1.3 percentage points in each of three holdout regimes. It did not beat source-trained ridge regression on average in row or owner holdout, or a lightweight item-response baseline on the retrospective performance frontier. Despite reduced variance of estimated near-pair gaps, correct ordering within two percentage points remained near \FrontierJointNear\% on the frontier. Sharing items between targets helps comparisons, but improving absolute score estimates is not enough to certify close rankings.
+\end{abstract}
+
+\section{Introduction}\label{sec:intro}
+When comparing checkpoints, decoding settings, or prompting strategies, evaluating every configuration on a full benchmark can be costly. The archive of previously evaluated models contains more information than their overall accuracies: some items are consistently easy or hard, and others separate groups of models with nearly identical scores. How much of that information transfers to a new model when only a small number of items can be evaluated? And does the answer depend on whether we need a score or an ordering?
+
+A usual approach is to compress the benchmark to a fixed subset and fit an estimator on historical results. This can work well when source and target models behave similarly, but there is no reason for the fitted estimator to remain calibrated under shift \citep{zhang2025}. Simple random sampling (SRS) takes the opposite approach: it makes no transfer assumption and is exactly unbiased, but precision can be poor. Neither low mean absolute error (MAE) nor unbiasedness implies that a predicted ordering is correct. In particular, centering all predicted scores by the same amount can improve MAE without changing \emph{any} pairwise ordering.
+
+We study nonadaptive \emph{shared} panels: each test model answers the same sampled questions, and the panel is chosen before observing any target outcomes. This lets evaluation noise cancel when comparing two models on items where they tend to succeed or fail together. Our contributions are:
+\begin{itemize}
+\item A source-only, balanced stratification objective for the joint precision of scores and score differences. Its geometry comes from the exact randomization covariance, not from a model of what target responses should be.
+\item An estimator that learns a target-specific adjustment from one part of the panel and applies a residual correction on the other, then swaps roles. It uses the same queries as the unadjusted panel and is unbiased over draws even when the fitted response curves are wrong.
+\item An evaluation on \NBench{} matrices with equal query budgets, three outer splits, and score, global rank, and close-pair metrics. We distinguish the variance reduction from sharing questions from the smaller gains of learned stratification, and show that the latter do not consistently translate into more correct close-pair orders.
+\end{itemize}
+
+\section{Related work}\label{sec:related}
+\citet{vivek2024} select representative anchor examples via model response profiles, originally with classification confidence vectors. \citet{polo2024} use clustering on correctness or item response theory (IRT) embeddings, predict unobserved responses with estimated abilities, and blend model-based and anchor-based estimators. \citet{kipnis2025} select informative items using IRT and fit predictive score mappings. Our blocks do not commit to a representative item or assume an ability model for validity; every item can be sampled, with known probability. \citet{pacchiardi2024} predict individual held-out outcomes using reference items and features. \citet{li2025} use learned policies to adapt item selection per target; \citet{balkir2026} combine adaptive testing with a ranking stopping rule for continuous scores. In contrast, we study fixed budgets, binary outcomes, and a common, nonadaptive random panel.
+
+\citet{zhang2025} provide the score matrices and show that score regression on a random subset is competitive in interpolation, but can regress toward sources when targets are stronger. Their augmented inverse-propensity weighting (AIPW) adapts an item predictor using sampled target responses; we benchmark their released implementation. The general idea of correcting a predictor with observed residuals is standard in survey difference estimation and prediction-powered inference \citep{angelopoulos2023}; we do not claim it as new. Our contribution is the combination of paired-score stratification and a split correction within the same short panel, plus a finite-population diagnosis of why absolute error and close ranking behave differently. In particular, same-target fitting and correction on the \emph{same} sampled items need not be exactly unbiased; we use independence across strata to retain the guarantee without reserving extra item queries.
+
+\section{Methods}\label{sec:method}
+\paragraph{Setting.} For each benchmark, let $S\in\{0,1\}^{m\times N}$ be the fully observed source rows. A target $t$ has a fixed but mostly hidden vector $y_t\in\{0,1\}^{N}$, with score $s_t=N^{-1}\sum_i y_{ti}$. The quantity of interest is the unweighted mean of the released binary columns, not the score under another prompt, item population, or aggregation rule. Each method queries $k$ distinct items per target. For a randomized method, one panel realization is reused for all targets in a cohort. Randomization is independent of the targets' full response vectors conditional on sources, fixed cohorts, and the partition.
+
+\subsection{Stratified difference estimation and shared panels}\label{sec:design}
+Partition all items into $k$ nonempty blocks $B_h$ of sizes $n_h$ and draw $I_h$ uniformly and independently within each. Write $w_h=n_h/N$. With a reference profile $g_t=(g_{ti})_{i=1}^N$ fixed before sampling, estimate
+\begin{equation}
+ \widehat s_t(g)=\overline{g_t}+\sum_{h=1}^k w_h\,(y_{tI_h}-g_{tI_h}),\qquad
+ \overline{g_t}=N^{-1}\sum_i g_{ti}.\label{eq:diff}
+\end{equation}
+The simplest reference is the source item mean $\mu_i=m^{-1}\sum_a S_{ai}$ for every target. Equation~\eqref{eq:diff} is unbiased over $I$ for fixed $y_t$ and $g_t$. Independence gives its covariance between targets $a,b$:
+\begin{equation}
+ \Cov(\widehat s_a,\widehat s_b)=\sum_h w_h^2\Cov_{i\sim\mathrm{Unif}(B_h)}(y_{ai}-g_{ai},y_{bi}-g_{bi}).\label{eq:cov}
+\end{equation}
+With a common $g$ and well-aligned item responses, subtracting two estimates cancels common noise. The variance of their difference is the sum of marginal variances minus twice their covariance. If one instead draws independently for each model, the covariance is zero; neither strategy uniformly dominates for all pairs. Moreover, when $g_a=g_b$, changing this shared offset does not change any predicted score gap on a fixed panel. SRS with a source mean correction thus has \emph{exactly} the same ranks as SRS without it.
+
+\subsection{Learning blocks for score and gap precision}\label{sec:block}
+We proxy unknown target residual profiles by source residuals. Let $U_{ia}=S_{ai}-\mu_i$ and center each column of $U$ over items. Sort source rows by full score and link each row $a$ to up to four subsequent rows $b$ with the nearest strictly higher scores (ties follow source row order). For each such edge form $D_{i,(a,b)}=S_{ai}-S_{bi}$, also centered over items. These columns emphasize local rather than between-extreme score comparisons. We concatenate
+\begin{equation}
+  E = \left[\sqrt{1-\lambda}\,U/\|U\|_F,\quad \sqrt{\lambda}\,D/\|D\|_F\right],\qquad \lambda=1/2,\label{eq:embedding}
+\end{equation}
+with a zero component treated as zero (use the score component alone if there are no edges). This scaling keeps the larger block of features from dominating just by dimension. The exact variance sum of the corresponding rescaled source scores and gaps, for a fixed partition and offset $\mu$, is
+\begin{equation}
+ \sum_h w_h^2\E_{i\sim\mathrm{Unif}(B_h)}\|E_i-\overline E_h\|^2
+ = \frac{1}{N^2}\sum_h n_h\sum_{i\in B_h}\|E_i-\overline E_h\|^2.\label{eq:risk}
+\end{equation}
+This is a source proxy for target squared error, not a likelihood or direct rank loss; its optimal transfer is not guaranteed. For example, a few hard pairs may still have large variance despite improvements in the average, and the sign error depends on the whole gap error distribution and true margin. Reducing the risk in Eq.~\eqref{eq:risk} is a design heuristic, not a guarantee of better $\tau_b$.
+
+We project the rows of $E$ using the leading 12 singular directions (or all if smaller). A recursive tree partitions those coordinates: at a node, choose the coordinate of largest within-node variance and split the sorted items at the capacity of the left subtree. The requested leaf capacities are $\lfloor N/k\rfloor$ and $\lceil N/k\rceil$, with the extra items assigned to the first leaves. The split divides the number of leaves as evenly as possible. This enforces similar inclusion probabilities, avoids a few highly weighted blocks, and does not solve capacitated clustering exactly. \textbf{Joint-block} uses the joint embedding and Eq.~\eqref{eq:diff} with $g=\mu$. \textbf{Score-block} omits $D$; \textbf{Diff-strat} uses only the scalar $\mu_i$ to form the blocks, with the same offset. \textbf{Joint-raw} samples from Joint-block's partition and sets $g=0$.
+
+\subsection{Cross-fitted residual correction}\label{sec:xfit}
+A fixed source mean can be a poor predictor: for a strong target, sensitivities to item difficulty or discrimination may differ from those of a typical source model. If a reference is fit on \emph{all} selected items and corrected with the same items, its residuals are not representative by design alone. We divide the blocks into two colors, alternating in tree leaf order. Fit a function $g_{t,c}(i)$ for items in color $c$ using only the sampled indices and labels from the \emph{other} color. Our estimator is
+\begin{equation}
+ \widehat s_t^{\rm Xfit}\;=\;\sum_{c\in\{0,1\}}\;\sum_{h:\,c(h)=c}
+ w_h\left[\frac{1}{n_h}\sum_{i\in B_h}g_{t,c}(i) + y_{tI_h}-g_{t,c}(I_h)\right].\label{eq:xfit}
+\end{equation}
+\begin{proposition}[Exact design validity]\label{prop:unbiased}
+Suppose the partition and colors are fixed before the draws, with $I_h$ mutually independent and uniform within $B_h$. For each $c$, suppose the reference profile for color $c$ is a function only of sources and the opposite color's sampled indices and responses. For any fixed target response vector, Eq.~\eqref{eq:xfit} has expectation $s_t$. In particular, differences of these scores are unbiased for the corresponding true gaps, with or without correct reference specification.
+\end{proposition}
+\begin{proof}
+For each color separately, condition on all the draws in the opposite color. The entire reference profile used for the first color is now fixed, and the conditional expectation of each observed residual is its block mean by uniformity and independence. It cancels the added block mean of the reference, leaving the block mean of $y_t$. Take outer expectations and sum the weighted block means. For differences use linearity.
+\end{proof}
+The color contributions are not unconditionally independent. Equation~\eqref{eq:cov} applies to fixed profiles, not to the whole estimator in Eq.~\eqref{eq:xfit}; we use repeated draws for the latter. We do not clip the outputs to $[0,1]$, which could destroy unbiasedness. The guarantee is for an expectation over prospective item draws, not for an arbitrary fixed public panel after its realization becomes known.
+
+For a practical reference, we fit a one-dimensional logistic curve per item on the source rows, with the standardized logit of smoothed source accuracy as a proxy for ability. For targets, we use the posterior predictive mean under these curves with a broad grid prior, conditioning on the opposite color's observations. This is a cheap nuisance predictor, not a claim that model ability is unidimensional. The complete score estimator is \textbf{Joint-Xfit}; \textbf{Diff-Xfit} uses difficulty-only blocks. We also evaluate \textbf{SRS-Xfit}: divide an ordered SRS panel into two halves, predict with one half, estimate the residual over its complement using the other half, and symmetrize (Appendix~\ref{app:impl}). This controls for access to the same response curves with no source-based item design.
+
+\section{Experimental protocol}\label{sec:experimental}
+\paragraph{Data.} We use all \NBench{} binary LLM matrices distributed in the pinned release of \citet{zhang2025}: \NOwnerBench{} from the Open LLM Leaderboard (including MMLU-Pro \citealp{wang2024}) and the rest from HELM \citep{liang2023}. Every released column and row is kept, including all-wrong rows and repeated identifiers or correctness profiles. The row is an evaluation record and not necessarily a unique model. The full item sets in these matrices are our finite populations, not necessarily the full upstream test corpora. Metadata, snapshot commit, licenses, and the dimension and duplicate audit are in Appendix~\ref{app:data}.
+
+\paragraph{Target cohorts.} \textbf{Row holdout:} five shuffled row folds per matrix, training on the other four. Related or repeated models can straddle folds, so this is favorable to transfer. \textbf{Owner holdout:} five group folds on Leaderboard matrices only, grouping by the lowercased repository prefix. This prevents matching identifiers across folds, but does not exclude forks or models with common ancestors under different owners. \textbf{Frontier:} train on the bottom four fifths of rows by full accuracy, test on the remaining rows; stable row order breaks cutoff ties. Full target outcomes define the retrospective frontier split only, and are never passed to the selector or estimator except at the queried columns. The split is a stress test, not a time split or a way to pick live targets. No cross-benchmark target responses or text features are used. Ranking comparisons are always within an outer fold.
+
+\paragraph{Equal-budget comparison.} Budgets are 16, 32, and 64 items; this spans \MinFrac--\MaxFrac\% of matrix columns across budget--benchmark combinations. Besides shared \textbf{SRS}, we test \textbf{SRS-diff} (a fixed source mean offset) and \textbf{SRS-ridge} (regress source full scores on the same sampled columns, with leave-one-source-out penalty selection). \textbf{AIPW} reproduces the pinned implementation from \citet{zhang2025}: train a target-specific item ridge regressor on source correctness vectors for sampled items, and return its corrected mean per the implementation. \textbf{Anchors} clusters source correctness vectors and uses a deterministic, cluster-size-weighted representative per cluster; it is a binary K-means anchor comparator in the spirit of \citet{vivek2024,polo2024}, not the original confidence-based method. \textbf{2PL-blend} clusters the fitted logistic item parameters, combining a weighted anchor mean with a full-score IRT-like posterior prediction from the same items. It is a lightweight adaptation of \citet{polo2024}, not their multidimensional IRT or learned blend. Details and all hyperparameters are in Appendix~\ref{app:impl}.
+
+\paragraph{Metrics and uncertainty.} We compute MAE, RMSE and signed mean error in percentage points (pp), and Spearman $\rho$ and Kendall $\tau_b$ with ties. For local ordering, $C_2$ is the percentage of strictly unequal truth pairs within a 2 pp gap that are correctly ordered, counting predicted ties as half. For each method and budget, compute metrics per cohort and draw, average across folds within matrix and then across matrices with equal weight, and average across \NDraw{} panel replications (deterministic anchors are held fixed in each fold). Thus RMSE is the mean of within-cohort RMSEs, not a pooled root. We report paired 95\% percentile bootstrap intervals for method contrasts, resampling complete draw indices after averaging across all fixed cohorts, and leave-one-matrix-out sensitivity in the supplement. The intervals quantify Monte Carlo precision for the mean over random panels on these cohorts, not variation over unseen cohorts, benchmark selection, deterministic fit initialization, or the error of a single panel. Dependence between related models and shared benchmarks is not treated as independent evidence. We also calculate exact design variances for fixed-offset methods, using complete target rows strictly for diagnosis after prediction.
+
+\section{Results}\label{sec:results}
+
+\begin{table}[t]
+\centering\small\setlength{\tabcolsep}{4.8pt}
+\input{generated/main}
+\caption{Accuracy and ordering at 32 queries per target. MAE is in pp; $C_2$ is in percent and concerns only near, non-tied pairs. Bold marks the best point estimate within regime (not a significance claim). Owner holdout uses only the Leaderboard matrices, so compare methods within columns rather than attributing differences across regimes to the split alone. Full metrics and budgets in Appendix~\ref{app:results}.}
+\label{tab:main}
+\end{table}
+
+\begin{figure}[t]
+\centering\includegraphics[width=\linewidth]{generated/budget.pdf}
+\caption{Changing the query budget. Higher $C_2$ and lower MAE are better. Lines connect measured budgets only. Strong score improvements with more queries do not imply equally large gains at ordering close models. Panel-mean uncertainty at budget 32 is reported in Table~\ref{tab:contrast}.}
+\label{fig:budget}
+\end{figure}
+
+\paragraph{Lower scoring error than uniform sampling, not than all learned baselines.}
+At 32 queries, Joint-Xfit has MAE \RowJointMae, \OwnerJointMae, and \FrontierJointMae{} pp for row, owner, and frontier holdout, versus \RowSrsMae, \OwnerSrsMae, and \FrontierSrsMae{} pp for SRS. The paired intervals in Table~\ref{tab:contrast} separate these means on the fixed cohorts. But SRS-ridge is substantially more accurate in row and owner holdout (\RowRidgeMae{} and \OwnerRidgeMae{} pp). The comparison reverses on the frontier: ridge's MAE rises to \FrontierRidgeMae{} pp with a signed error of \FrontierRidgeBias{} pp, consistent with shrinkage toward weaker sources. Joint-Xfit has no such design bias and improves over AIPW's \FrontierAipwMae{} pp there, though AIPW has lower average MAE on row and owner splits. The strongest frontier point estimate for MAE at this budget is the logistic 2PL-blend (\FrontierTwoPlMae{} pp), despite a negative signed error of \FrontierTwoPlBias{} pp. Thus unbiasedness hedges against extrapolation bias but is not the same as lowest MAE. Figure~\ref{fig:budget} shows how these trade-offs change over the three budgets rather than treating 32 as a universal optimum.
+
+\paragraph{Most score improvement does not require the pair objective.}
+The source offset alone (SRS-diff) reduces MAE in aggregate in all regimes, and none of that gain affects ranks. With matched correction, changing from difficulty to joint blocks is helpful for MAE on row and owner holdout, and less clearly helpful at the frontier (Joint-Xfit vs. Diff-Xfit). Cross-fitting on the same joint panels gives an additional MAE reduction over the fixed offset; this is largest on the frontier. Relative to Score-block, however, Joint-block does not improve MAE on average; the pair features are not necessary for the score gains. See Tables~\ref{tab:contrast} and \ref{tab:abl}. Per-matrix outcomes can differ sharply from the averages: for example, on the Leaderboard MATH frontier the deterministic correctness anchors perform much worse than shared SRS (Table~\ref{tab:benchfrontier}).
+
+\begin{table}[t]
+\centering\small\setlength{\tabcolsep}{4.5pt}
+\input{generated/contrast_main_MAE}\par\smallskip
+\input{generated/contrast_main_C2}
+\caption{Paired contrasts at 32 items. Top: change in MAE (pp; negative is better). Bottom: change in $C_2$ (pp; positive is better). Brackets give 95\% panel Monte Carlo intervals conditional on cohorts and source fits. Not simultaneous or population-level intervals.}
+\label{tab:contrast}
+\end{table}
+
+\paragraph{Why better scores did not give substantially better close rankings.}
+Joint-Xfit changes $C_2$ versus the shared uniform comparator by only \RowGainNear, \OwnerGainNear, and \FrontierGainNear{} pp; the row and frontier intervals span zero. Global $\tau_b$ for Joint-Xfit also does not improve over SRS in these comparisons, and learned anchors and logistic predictions can order more close pairs correctly (Table~\ref{tab:main}). Even the 2PL-blend, which leads the $C_2$ comparison on the frontier at this budget, reaches only \FrontierTwoPlNear\%. This local metric measures finer distinctions than global Spearman or Kendall and excludes exact true ties. The failure to improve local ordering substantially is not a failure of score unbiasedness: unbiased noisy differences still cross zero.
+
+\begin{table}[t]
+\centering\small\setlength{\tabcolsep}{4.25pt}
+\input{generated/variance}
+\caption{Exact target design variance ratios at 32 queries (smaller is better). Score columns compare mean marginal variances to shared SRS. For near gaps, ``Shared/indep.'' compares common- versus independent-panel SRS at the same per-target query cost; the other two columns compare fixed-offset stratified shared panels to shared SRS. Average variance within cohort, then folds; take ratios within matrix before macro-averaging. No cross-fit variance is inferred from these formulas.}
+\label{tab:var}
+\end{table}
+
+\begin{figure}[t]
+\centering\includegraphics[width=\linewidth]{generated/geometry.pdf}
+\caption{How the stratification proxy transfers at 32 queries. Each point is one matrix. Axes show near-gap design variance with joint blocks divided by that with difficulty-only blocks (fixed offsets); values below one favor joint blocks. The diagonal denotes equal relative gains in source and target cohorts. The diagnostic uses each cohort's own near pairs, not only the edges used to learn the partition.}
+\label{fig:geometry}
+\end{figure}
+
+The leave-one-matrix-out ranges in Table~\ref{tab:loo} show the sensitivity of these contrasts to benchmark composition. Joint-Xfit's MAE advantage over shared SRS survives every deletion, while the small $C_2$ advantage on the frontier does not. The design covariance isolates mechanisms (Table~\ref{tab:var} and Fig.~\ref{fig:geometry}). At equal budgets, just sharing an SRS panel rather than drawing separately reduces near-gap variance to \RowTgtSharedInd, \OwnerTgtSharedInd, and \FrontierTgtSharedInd{} of independent-panel variance. Starting from that stronger comparison, difficulty stratification alone barely changes near-gap variance. Joint blocks do better, but the gain weakens under frontier shift: relative to difficulty blocks, their frontier variance ratio is \FrontierSrcPairGeom{} on sources and \FrontierTgtPairGeom{} on targets. Moreover the explicit pair term in Eq.~\eqref{eq:embedding} is not consistently better than a score-only residual geometry on $C_2$ (Joint-block vs. Score-block in Table~\ref{tab:abl}). Lower estimated gap variance, approximate source transfer, and correct inference about the gap's sign are distinct objectives.
+
+\section{Discussion and limitations}\label{sec:limits}
+\paragraph{Use panels for triage, not adjudicating close ranks.}
+Share panels when comparing targets, use source adjustments when estimating scores, and collect additional or full results for disputed or high-stakes comparisons. Joint stratification can improve precision without introducing bias; cross-fitting adds flexibility but its improvement over a fixed offset is small relative to the errors themselves. Where sources are representative or a logistic predictor transfers well, biased methods may yield better point estimates. Validate on a cohort that reflects the intended targets.
+
+\paragraph{Scope and risk.} This study uses one historical snapshot and fixed binary responses. It does not characterize stochastic decoding, prompt sensitivity, missing or weighted scores, or item distribution shift. Query count is not wall-clock inference cost. Repeat rows make row holdout potentially optimistic; owner holdout is not lineage holdout, and the frontier is not a future-model sample. Some smaller cohorts have few near pairs; their variability is not captured by drawing more panels. We do not test arbitrary source history sizes or reproduce every published IRT and anchor variant. Unbiasedness assumes no adaptation to the chosen items. One sampled item per stratum does not identify within-stratum variance, so we do not report per-model intervals. Offline replicates and oracle covariances do not certify any one deployment.
+
+\paragraph{Broader impacts and research disclosure.} Reducing query cost can make routine comparison more accessible. Overinterpreting an estimated leaderboard could instead reward tuning to a small panel or mask performance differences important to downstream users. We recommend fresh panels for monitoring and full evaluations for consequential claims. This study uses only public score records; it involves no human recruitment or release of model weights or raw prompts. An autonomous language-model agent conducted literature review, designed and implemented the experiments, ran the analysis, and drafted this report. No LLM inference is used as a component of the panel estimator or run to generate new evaluation outcomes.
+
+\clearpage
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\clearpage
+\appendix
+\input{appendix}
+\clearpage
+\input{checklist}
+\end{document}

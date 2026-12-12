@@ -1,0 +1,221 @@
+Sloth: scaling laws for LLM skills to predict
+multi-benchmark performance across families
+Felipe Maia Polo1∗,
+Seamus Somerstep1
+Leshem Choshen2,3
+Yuekai Sun1
+Mikhail Yurochkin4
+1Department of Statistics, University of Michigan
+2 MIT-IBM Watson AI Lab, IBM Research
+3 Computer Science and Artificial Intelligence Laboratory, MIT
+4 Institute of Foundation Models, MBZUAI
+Abstract
+Scaling laws for large language models (LLMs) predict model performance based
+on parameters like size and training data. However, differences in training config-
+urations and data processing across model families lead to significant variations
+in benchmark performance, making it difficult for a single scaling law to gener-
+alize across all LLMs. On the other hand, training family-specific scaling laws
+requires training models of varying sizes for every family. In this work, we
+propose Skills Scaling Laws (SSLaws, pronounced as Sloth), a novel scaling
+law that leverages publicly available benchmark data and assumes LLM perfor-
+mance is driven by low-dimensional latent skills, such as reasoning and instruction
+following. These latent skills are influenced by computational resources like
+model size and training tokens, but with varying efficiencies across model fam-
+ilies. Sloth exploits correlations across benchmarks to provide more accurate
+and interpretable predictions while alleviating the need to train multiple LLMs
+per family. We present both theoretical results on parameter identification and
+empirical evaluations on 12 prominent benchmarks, from Open LLM Leader-
+board v1/v2, demonstrating that Sloth predicts LLM performance accurately and
+offers insights into scaling behaviors for complex downstream tasks, increased
+test-time compute, and compute-optimal scaling of skills. Our code can be found
+on https://github.com/felipemaiapolo/sloth.
+1
+Introduction
+Large Language Model (LLM) scaling laws for benchmarks and downstream tasks efficiently predict
+the performance of an LLM based on its parameter count and training set size. However, variations
+in training configurations and data processing across different model families often lead to significant
+differences in benchmark performance, even for models with comparable compute budgets [Ruan
+et al., 2024]. Consequently, a single scaling law typically fails to predict performance across all
+LLMs accurately [Choshen et al., 2024]. In contrast, creating family-specific scaling laws requires
+training multiple models of increasing size, which is resource-intensive.
+In this work, we propose a new class of scaling laws called Sloth to solve this dilemma. These
+scaling laws are fitted using publicly available data (e.g., from LLM leaderboards) across multiple
+benchmarks, leveraging information shared among benchmarks and model families to improve
+prediction power and interpretability through parameter efficiency, i.e., fewer parameters without
+hurting performance. Specifically, we utilize the correlations in benchmark scores to simplify the
+∗Email: felipemaiapolo@gmail.com. Part of this work was developed when Felipe interned at the MIT-IBM
+Watson AI Lab.
+39th Conference on Neural Information Processing Systems (NeurIPS 2025).
+arXiv:2412.06540v5  [cs.LG]  1 Dec 2025
+scaling law in terms of parameter count without harming prediction power by assuming that LLM
+performance is driven by a set of low-dimensional latent skills, such as reasoning and instruction
+following, which can be easily interpreted. Furthermore, we hypothesize that these latent skills
+are similarly influenced by computational resources, such as model size and training tokens, across
+different LLM families, with the key distinction being each family’s efficiency in converting compute
+into skill levels–which can be estimated with only one model per family. In summary, our main
+contributions are
+• Introducing a new class of scaling laws, Sloth, that borrows strength across the available bench-
+marks and LLM families to make more accurate and interpretable performance predictions of
+(hypothetical) LLMs in given benchmarks of interest. Specifically, we assume that benchmark
+performances directly depend on low-dimensional LLM skills, which are influenced by factors
+such as the number of training tokens and the number of parameters.
+• Providing a theoretical result regarding the identification of Sloth’s parameters and empirically
+demonstrating that our scaling laws can (i) accurately predict the performance of large models in
+12 prominent LLM benchmarks and (ii) provide interpretable insights into LLM skills and scaling
+behavior.
+• Demonstrating how predicted latent skills and our model can be used to (i) predict model perfor-
+mance in complex downstream tasks that involve coding and emotional intelligence, (ii) predict
+LLM behavior with scaled test-time compute, and (iii) derive optimal-scaling rules for skills.
+1.1
+Related work
+Scaling laws for deep neural networks: In recent years, researchers have studied scaling laws
+from different angles. Rosenfeld et al. [2019] provides experimental scaling laws that predict
+model loss as a function of training set size, model width, and model depth. Likewise, Kaplan
+et al. [2020] establishes scaling laws that primarily measure loss (perplexity) and not accuracy on
+downstream tasks or benchmarks. Motivated by the presence of hard limits on the size of trainable
+data sets but a hypothetical unlimited ability to scale models, the authors of Muennighoff et al. [2023]
+establish scaling laws in constrained data settings. They find that perhaps unsurprisingly, increasing
+computing provides diminishing returns if data does not scale. Gadre et al. [2024] addresses the gap
+between the assumptions in scaling laws and how training is performed in practice; in particular, they
+construct scaling laws that both perform well in the over-training regime and predict performance on
+downstream tasks. In a similar but distinct direction, some works try not only to estimate scaling
+laws but also respond to the following strategic question: “Given a fixed FLOPs budget, how should
+one trade-off model size and the number of training tokens?” For example, Hoffmann et al. [2022]
+provides a partial answer, introducing the celebrated family of Chinchilla scaling laws and finding
+that training tokens and parameter size should roughly scale together. This contrasts with the older
+work of Kaplan et al. [2020] that provides a series of power laws that imply that simply increasing
+parameter count will provide good returns. Each of these referenced works trains models with a
+particular pretraining setting (e.g., architecture) at various sizes and ultimately seeks to predict test
+loss. Our focus is distinct, we fit scaling laws on existing benchmark data of multiple model families
+and predict LLM benchmark performance with minimal amount of data on the new family being
+predicted. Even though Allen-Zhu and Li [2024], study how LLMs can retain knowledge depending
+on their scale, the closest related works are Owen [2024], Ruan et al. [2024], Gadre et al. [2024]; we
+will provide a detailed comparison with their work throughout the paper.
+LLMs latent skills: Given that the performance of large language models (LLMs) in different
+and diverse benchmarks is correlated, it makes sense to think that those models have some low-
+dimensional latent skills that are reflected in downstream tasks. In this direction, Ili´c [2023] extracts
+a general intelligence factor (“g-factor”) for LLMs using the Open LLM Leaderboard [Beeching
+et al., 2023] and GLUE [Wang et al., 2018] using factor analysis. They also verify that this “g-factor”
+positively correlates with model size. In a similar direction Burnell et al. [2023] uses HELM [Liang
+et al., 2022] data to reveal that LLM intelligence may be constituted by three distinct, yet correlated
+factors. They also verify a positive correlation between model size and these latent skills, yet they do
+not propose a formal scaling law. In their study, the authors do not account for the training set size or
+model family information, leading to a poor fit of the regression model; this leaves good extrapolation
+as an open problem we address. In Kipnis et al. [2024], a unidimensional item response theory model
+is applied to each one of the 6 (filtered) benchmarks of the Open LLM Leaderboard. A factor analysis
+on the skill parameters shows that the main factor (carrying 80% of the data variability) is highly
+correlated with the “grand” (average) score of LLMs. In a related but different direction, Maia Polo
+et al. [2024a,b] show that inferring low-dimensional latent skills of LLMs can make model evaluation
+2
+much more efficient, saving up to 140x in computing power. In this work, we explicitly model LLM
+skills as a function of computing resources, which enables the creation of accurate and interpretable
+scaling laws for benchmark performances.
+2
+Scaling laws for benchmark data
+2.1
+Problem Statement
+In this section, we describe the setup we work on and what our objectives are. Within a family of
+LLMs i (e.g., LLaMA 3), our objective is to estimate the performance of a big LLM, e.g., with 70
+billion parameters, in a benchmark j, e.g., MMLU, given evaluation data from smaller models in
+the same family. Let s represent the size of the LLM, defined as the number of parameters, and let
+t denote the number of training tokens. We define Yij(s, t) ∈[0, 1] as the score of an LLM from
+family i, with size s and trained on t tokens, on benchmark j. Our goal is to approximate:
+µij(s, t) = m[Yij(s, t)].
+(2.1)
+Here, m[·] should be interpreted as a central tendency summary measure of a random variable, such
+as the mean or median2. Ideally, the model for µij will be simple and some of its parameters will be
+shared among model families and benchmarks; in this case, the model becomes more interpretable
+and more data can be used in the fitting process, making the model better estimated. From now on, we
+denote the set of model families as I = {1, · · · , I} and the set of benchmarks as J = {1, · · · , J}.
+2.2
+Previous approaches to scaling laws for benchmarks
+The closest works to ours that propose models for µij(s, t) (2.1) are Owen [2024], Ruan et al. [2024],
+and Gadre et al. [2024]. While Gadre et al. [2024] indirectly model the quantity of interest via the
+LLMs perplexity in specific datasets, which might not be readily available, Owen [2024] and Ruan
+et al. [2024] model µij(s, t) directly through a regression model connecting compute and benchmark
+performance. One assumption they made is that the performance on benchmarks only depends on s
+and t through the total amount of training FLOPs, which can be approximated by c(s, t) = 6st. That
+is, if σ : R →[0, 1] denotes a fixed activation function, e.g., the standard logistic (sigmoid) function,
+and γj ∈[0, 1], then it is assumed that
+µij(s, t) = γj + (1 −γj)σ(ηij(s, t)),
+(2.2)
+where ηij : R2 →R denotes a linear predictor such that ηij(s, t) = αij + βij log c(s, t), which can
+be easily interpreted. Here, γj adjusts the lower asymptote of µij and accounts for the probability of
+LLMs scoring correctly by chance. Owen [2024], in their best performing models, considers the case
+in which γj = 0 (or adds a similar offset parameter to the model) and the parameters αij and βij are
+independent of the model family i. On the other hand, Ruan et al. [2024] consider both αij and βij
+to be family-dependent and, in their most general model, γj can assume values in [0, 1].
+The biggest issue with previous approaches when modeling µij is that they are either too restrictive
+or too flexible. From the restrictive side, they assume that (i) µij depends on s and t only through
+FLOPs, (ii) there are no family-dependent parameters, or (iii) the activation function σ is fixed and
+well-specified. From the flexibility side, Ruan et al. [2024] assume both αij and βij to be family
+dependent making estimation hard (or impossible) depending on the number of models we see for
+each family. From Ruan et al. [2024]: “(...) fitting such a scaling law can be tricky, as each model
+family f and downstream benchmark has its own scaling coefficients βf and αf. This means that
+scaling experiments, especially for post-training analysis, are often fitted on very few (3-5) models
+sharing the same model family (...).” Thus, in their experiments, they consider a different problem
+setting, where a large LLM has been trained and evaluated on some benchmarks and use their method
+to predict its performance on other benchmarks.
+At the end of the day, Owen [2024] and Ruan et al. [2024] end up working in different setups: Owen
+[2024] does not use family information at prediction time, making their scaling law less accurate
+but more generalizable, and Ruan et al. [2024] assume families are important at prediction time but
+consider that the target model has already been trained, making their scaling law less applicable in
+practice and more interesting from an interpretability point of view. In this work we wish to instead
+predict the performance of a larger LLM without having to train it but taking family information into
+2Because we minimize the Huber loss in this paper, we aim to approximate the median
+3
+account, thus allowing practitioners to make decisions regarding investing resources into training
+large LLMs. Moreover, our formulation also allows interpretable insights from the data. Despite
+different setups, we make comparisons with Owen [2024] and Ruan et al. [2024] throughout this
+work by considering their applications/adaptations as baselines.
+3
+Scaling laws for LLMs skills with Sloth
+3.1
+Model architecture
+We present a novel scaling law called Sloth, which introduces several modifications to (2.2). The
+key innovation of Sloth lies in its explicit modeling of the correlation structure between benchmarks,
+resulting in improved predictive accuracy and interpretability. Moreover, Sloth proposes that (i)
+LLM capabilities should scale with computing resources similarly across families up to an efficiency
+factor, (ii) benchmark performance can depend on s and t not only through the total number of
+FLOPs, and (iii) that the function σ can also be learned in cases in which predictive performance is
+important. We detail these points.
+Inspired by the latent skills (e.g., reasoning, language modeling, instruction following) inferred from
+benchmark data in Burnell et al. [2023], Ili´c [2023], Ruan et al. [2024], Gor et al., Kipnis et al.
+[2024], Maia Polo et al. [2024a,b], we propose creating a scaling law for LLMs skills by leveraging
+the correlation structure of the benchmarks; for example, we model how the construct “reasoning”
+scales with compute instead of modeling benchmarks scores directly. The two major advantages
+of this approach are better performance prediction since we have fewer parameters to fit (reducing
+overfitting) and extra interpretability/insights. Concretely, we model ηij(s, t)’s simultaneously for
+benchmarks j ∈J as each being a linear combination of the same low-dimensional latent skills
+θi(s, t) ∈Rd plus a bias term b ∈RJ, where d ≪J = |J |. Denote ηi(s, t) ∈RJ as the vector of
+{ηij(s, t)}j∈J . Mathematically, we have
+ηi(s, t) = Λθi(s, t) + b.
+(3.1)
+One can see that Λ ∈RJ×d encodes the correlation structure between the benchmarks; in particular,
+it tells us which benchmark measures overlapping (or distinct) skills. Interestingly, our model has a
+strong connection with factor analysis (FA) models, which we elaborate on in detail in Appendix C.
+In FA, the matrix Λ is known as factor loadings while θi(s, t) are known as factors.
+Next, we propose a model for θi(s, t). Inspired by models used in Economics, we use the family of
+translog production functions from stochastic frontier analysis [Kumbhakar and Lovell, 2003]:
+θik(s, t) = αik + β⊤
+k x(s, t);
+1 ≤k ≤d,
+(3.2)
+x(s, t) = (log(s), log(t), log(s) log(t)) .
+Note that (i) the intercept parameter αik is indeed family-dependent while each skill slope is shared
+across families and (ii) θi can depend on s and t not only through c(s, t). In economic terms, the
+intercept term αik can be interpreted as an efficiency measure of the family i in converting compute
+to performance for skill k and, in practice, will absorb all hidden factors specific to family i such as
+data quality, post-training factors, etc.. We note that the interaction term in (log(s) log(t)) accounts
+for the fact that the impact of log(s) and log(t) on skills might depend on each other; in Appendix D,
+we show some evidence that this is indeed the case. Additionally to the changes in ηij, we propose
+making the activation function σ trainable and specific to each benchmark j if needed. To that end,
+we adopt a semi-parametric single-index model using neural networks [Bietti et al., 2022]. To make
+the results more behaved if (out-of-support) generalization is needed, we assume σj : R →[0, 1] is
+given by a monotonic (increasing) neural network, which can be achieved by constraining its weights
+to be non-negative [Sill, 1997] and its last activation function to be sigmoid. We note, however,
+that one can always forgo training of the link function and instead assume a sigmoid structure as
+this simplifies model fitting and may make the model more interpretable. We give more details
+about model fitting in Section 3.2. Since Sloth is a simple neural network, both model fitting and
+prediction are done within seconds by a commercial laptop.
+4

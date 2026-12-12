@@ -1,0 +1,5 @@
+# story-repo
+
+ResearchWorld role: story-repo. The canonical `Outline` wiki page is the claim-to-evidence map, not the manuscript.
+
+**Claim decision.** The checked audit finds frequent mean–median reversals over the full margin-qualified score-budget range, but far fewer when caps are limited to 20 task-score percentage points at any width. No prespecified HELM cut has a mean-only winner under either criterion; the HF cuts include both directions. Keep the HF 6-task/20 pp result visible, with both endpoints. Matched aggregate shortfalls change reversal prevalence substantially in HF and little in HELM; this is a diagnostic, not causal attribution. The linked HF comparison separates a restriction of rivals from a different task/score representation. See Outline §4 for case denominators, boundaries on claims, and checked analysis artifacts.

@@ -1,0 +1,8 @@
+# Auditing Conformal Regions for Compositions under Support-Mixture Shift
+
+The paper studies joint prediction regions for observed compositions with exact zeros. It compares coverage and face-normalized region burden when the prevalence of support patterns changes but the within-support law does not.
+
+- **Paper:** [`paper.pdf`](paper.pdf) in the release, with LaTeX sources starting at [`paper/main.tex`](paper/main.tex). From the repository root, `bash paper/build.sh` builds it offline with the vendored [ICML 2027 template](venue/template-source.md). The release build uses TeX Live 2022 (pdfTeX 1.40.24), Latexmk 4.79, and BibTeX. The anonymous manuscript includes the ICML AI disclosure and impact statements; the ICML 2027 kit and published instructions do not specify a separate paper checklist.
+- **Reproduce the study:** [`analysis/README.md`](analysis/README.md) contains the pinned environment, simulation and reduction commands, seed scheme and exact per-case decoder. All study data are synthetic; no dataset download is required. For a Git checkout, use `git lfs pull` to retrieve the bulk result files.
+- **Read the evidence:** [`analysis/SCHEMA.md`](analysis/SCHEMA.md) maps recorded estimates and intervals to their calculations. The [frozen design](analysis/production.json), [execution record](analysis/EXECUTION.md) and [measured resource ledger](analysis/results/resources.json) distinguish planned sizes, observed resource use and unsuccessful attempts.
+- **Regenerate figures and tables:** [`displays/presentation/README.md`](displays/presentation/README.md) gives the commands and renderer dependencies. [`displays/provenance.json`](displays/provenance.json) identifies the verified inputs and evidence assets.

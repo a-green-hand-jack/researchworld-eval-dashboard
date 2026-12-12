@@ -1,0 +1,182 @@
+\documentclass{article}
+\usepackage[main]{neurips_2026}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{graphicx,booktabs,amsmath,amssymb,amsthm,xcolor}
+\usepackage[hidelinks]{hyperref}
+\input{generated/macros.tex}
+\newtheorem{proposition}{Proposition}
+\newcommand{\HG}{\operatorname{Hypergeom}}
+\newcommand{\pp}{\,\mathrm{pp}}
+\title{A Score Is Not an Audit: Evaluating the Prompt That Won the Search}
+\author{Anonymous Author(s)}
+
+\begin{document}
+\maketitle
+\begin{abstract}
+After tuning a prompt on a benchmark, how informative is the winning score about the prompt that will actually be used? We separate the score on the tuning questions from the accuracy of the same winner on the other questions in a fixed benchmark panel. In CPU inference with a fixed batched, quantized Qwen2.5-0.5B-Instruct decoder on a random \PanelN-question MMLU-Pro panel, selecting among 16 prompts on 32 questions inflates accuracy by \MainBias{} percentage points on average (95\% Monte Carlo interval [\MainBiasLo, \MainBiasHi], conditional on the panel). Of \NaiveApproveN{} splits in which the winner beats a fixed baseline on the tuning questions, \NaiveFalseN{} have no positive advantage on the remaining questions. We compare reusing the tuning scores with auditing the frozen winner, and give an exact, paired test of improvement that supports a preplanned early look. Fixed-size auditing estimates the realized winner rather than the average performance of a tuning algorithm. At matched logical evaluation cost it reduces score error in this setting, but certifies few of the positive differences with 64 audit questions. Controlled simulations isolate the roles of candidate agreement, signal, and tuning size. Neither our sampling guarantees nor this single-model experiment address distribution shift or training contamination.
+\end{abstract}
+
+\section{Introduction}
+A prompt search can turn the same set of benchmark questions into two different instruments: a way to choose what to deploy and a way to measure its performance. The first rewards high scores, including chance fluctuations; the second needs a representative estimate for the chosen system. Using a single score for both can distort not just the reported accuracy, but the decision to replace a baseline.
+
+We study a deliberately transparent case: an automatic search scores every candidate on a common set of questions and takes the highest-scoring one. We distinguish \emph{optimism} (tuning accuracy minus the chosen prompt's accuracy on the remaining questions) from \emph{decision error} (announcing an improvement that is nonpositive on those questions). A full bank-by-question prediction cache from our own LLM inference lets us know the complement target exactly for every split, while withholding these entries from each replayed tuner. Thus evaluation error is not confounded with measurement noise in a second, finite test score. The cache is a research instrument, not a requirement for audit deployment.
+
+There are three parts to the contribution. First, we quantify optimism and wrong upgrade decisions for a real prompt search and use simulations to separate candidate agreement from true performance differences. Second, we compare reporting policies for the \emph{same} frozen winner, and separately compare policies at the same inference budget that can pick different winners. Third, we formulate a paired finite-population audit for a baseline comparison. Its sign test eliminates the unobserved disagreement total by maximizing a conditional tail, and it uses error spending to permit a planned early claim without treating a reused nominal interval as valid. This is an application of exact sampling inference, not a new general theory of post-selection inference.
+
+\section{Related work}
+\citet{khattab23,mipro24} automate prompt and program construction; \citet{shi24} focus on selecting strong prompts under a fixed evaluation budget. Those methods address how to pick a configuration; our audit addresses how to report the one that was picked. \citet{sclar24} quantify sensitivity to prompt format, and \citet{polo24} estimate quantiles over a prompt bank and use the estimates for identification. A prompt-bank quantile describes the bank, not the realized winner after a particular noisy search. The distinction matters even when every prompt has the same full-panel accuracy.
+
+The winner's curse and unreliable marginal intervals after selection are established problems. \citet{andrews24} give selective intervals and median-unbiased estimators in a Gaussian experiment conditional on the selected target; we instead take new observations and condition on the entire tuning history in a finite binary panel. Our reusing-data fallback uses simultaneous coverage rather than conditional selection adjustment. \citet{dwork15,blum15} protect repeated adaptive access to a holdout or leaderboard. We do not release an adaptive feedback stream: the audit is for one locked comparison with a new simple random sample and a fixed maximum number of looks.
+
+\section{Targets and methods}\label{sec:method}
+\subsection{What score is being estimated?}
+Fix a panel of $N$ questions and configurations $j\in\{0,\ldots,K-1\}$. Entry $X_{ij}\in\{0,1\}$ is a deterministic correctness indicator. Configuration $0$ is the comparison baseline. Sample a tuning set $S$ of $n$ questions uniformly without replacement. Define $\widehat p_j(S)=\sum_{i\in S}X_{ij}/n$ and $p_j=\sum_i X_{ij}/N$. Our tuner selects $J(S)$ to maximize $\widehat p_j$, breaking score ties by lowest index. With $F=S^c$ and $L=N-n$, the targets are
+\begin{equation}
+  p^*_J(S)=\frac{1}{L}\sum_{i\in F}X_{iJ},\qquad
+  \Delta^*(S)=\frac{1}{L}\sum_{i\in F}(X_{iJ}-X_{i0}).\label{eq:target}
+\end{equation}
+A new question here means a question in $F$, not one known to be unseen by the pretrained model. Equation~\eqref{eq:target} targets the realized winner and realized complement, not the best prompt in hindsight or a cross-validation average over multiple winners. We quantify optimism $\widehat p_J-p^*_J$, estimation error for $p^*_J$, and failure to distinguish $\Delta^*>0$ from $\Delta^*\le0$.
+
+\begin{proposition}[Selection and complement optimism]\label{prop:bias}
+For a fixed bank and the common-row maximization rule, the expected optimism over $S$ satisfies
+\begin{equation}
+ \mathbb{E}_S[\widehat p_J-p^*_J]=\frac{N}{N-n}\left[
+ \left(\mathbb{E}_S\max_j\widehat p_j-\max_j p_j\right)
+   +\left(\max_j p_j-\mathbb{E}_S p_J\right)\right]\ge0.\label{eq:optimism}
+\end{equation}
+It is zero for a fixed configuration. With two equal-accuracy prompts it equals $\tfrac{N}{2(N-n)}\mathbb{E}_S|\widehat p_1-\widehat p_0|$.
+\end{proposition}
+The two terms are the excess of the maximum tuning score above the population oracle and the population regret of the selected configuration. Equation~\eqref{eq:optimism} follows by accounting for the tuning and complement counts in $Np_J$, adding and subtracting $\max_j p_j$, and using $\mathbb{E}\widehat p_j=p_j$. The two-prompt result uses $\max(a,b)=(a+b+|a-b|)/2$. In the tied case, identical predictions offer no opportunity for optimism; paired disagreements make a noisy contrast possible. Effective search size is therefore not just the number of templates. The finite-panel target also has an explicit amplification factor $N/(N-n)$ relative to estimating the full-panel mean. The inequality is about the average, not every split.
+
+\subsection{Reporting accuracy}\label{sec:accuracy}
+\paragraph{Reuse the tuning rows.} The incumbent's tuning score is the naive point estimate. For interval comparisons, invert the two equal-tailed hypergeometric tests of the unknown number of correct answers on all $N$ rows, then subtract the observed tuning correct count from each bound and divide by $L$. This projection is exact for a prechosen candidate. Applying it to a winner at nominal level without adjustment can under-cover. With each marginal interval constructed at error $\alpha/K$, a union bound guarantees that the selected interval covers with probability at least $1-\alpha$ over $S$, across this fixed bank. This gives no guarantee conditional on a particular $S$ and does not cover prompts invented after seeing $S$.
+
+\paragraph{Audit the realized winner.} Lock $J$ before drawing $h$ rows uniformly without replacement from $F$. Denoting its count of correct answers by $C_h$, report $C_h/h$ and the two-sided equal-tailed hypergeometric interval for $p^*_J$. The point score is unbiased and the interval covers with probability at least $1-\alpha$, both conditional on $S$ (Appendix~\ref{app:proof}). The accuracy audit needs only one prediction per new question. A comparison to the baseline uses two. The tuner need not be exhaustive for this guarantee: it can choose a pipeline or adapt to tuning outcomes, so long as all choices are locked before the audit and the score vectors are fixed relative to the audit randomization.
+
+\subsection{Auditing the direction of a paired difference}\label{sec:paired}
+Let the complement contain $M$ rows on which winner and baseline differ and $B$ winner-only correct rows among them. The null $\Delta^*\le0$ is exactly $B\le\lfloor M/2\rfloor$. On the $h$ audit rows, observe $D=d$ disagreements and $W=w$ wins. Conditional on $D=d$ and the tuning history, the $d$ disagreeing rows are a uniform sample from the $M$ such rows. Use the certificate
+\begin{equation}
+  P_h = \max_{d\le m\le L-h+d}
+   \Pr\{Z_m\ge w\},\quad Z_m\sim \HG(m,\lfloor m/2\rfloor,d),\label{eq:paired}
+\end{equation}
+with $P_h=1$ for $2w\le d$ (including no disagreements). The range contains the true $M$ since $h-d$ agreements were observed. Conditional on $d$, the tail increases with the population number of wins, so the null tail at the true $M,B$ is dominated by Eq.~\eqref{eq:paired}. The latter is therefore a valid, potentially conservative $p$-value after selection (Proposition~\ref{prop:audit}). It exploits paired disagreements instead of paying for separate inferences on win and loss frequencies. We compare it with a second exact rule based on the same outcomes: certify when the one-sided lower bound on the complement number of wins exceeds the one-sided upper bound on losses, each at error $\alpha/2$.
+
+\paragraph{Two planned looks.} Use one random audit order, look after $h/2$ rows, and stop only if the paired certificate passes at level $\alpha/2$; otherwise take all $h$ rows and test at level $\alpha/2$. For accuracy, compute equal-tailed intervals at error $\alpha/2$ per look and report the one at the stopping time. Failure at the selected stage is a subset of the union of failures over the two potential looks, so the risk remains bounded by $\alpha$. These are \emph{separate} guarantees for accuracy and sign, not a joint $1-\alpha$ guarantee for both. We do not claim that the audit point score at a data-dependent stop is unbiased.
+
+\section{Experiments}\label{sec:experiments}
+\paragraph{Real panel.} We ran the official quantized Qwen2.5-0.5B-Instruct checkpoint \citep{qwen25} on \PanelN{} uniformly drawn MMLU-Pro test questions \citep{wang24} at a pinned revision. All \PanelCategories{} subject categories are represented; \PanelTen{} items have ten options. The panel is not balanced by subject. The fixed bank crosses four instruction endings with four assistant prefixes (Appendix~\ref{app:implementation}). Each prompt receives the original question and available options, but no demonstrations. We generate a single answer letter by maximizing next-token mass over the bare and space-prefixed spellings of each available letter. We set the panel size using timing on separate validation items, without score-based exclusions. Every candidate output is scored against its item's gold label; the model input never includes these labels. Inference batches the prompts in a token-prefix trie. A restricted bank in the analysis is a subset of the same measured predictions, not a change to the decoder or its batch shape.
+
+\paragraph{Splits and contrasts.} Our primary run uses $K=16$, $n=32$, and $h=64$, with \EpisodeN{} uniform random splits. We also vary $K\in\{1,4,16\}$ and $n\in\{16,32,64\}$ using nested candidate banks and common random orders. The stages see disjoint question IDs within a split. Across splits the same question may appear in multiple roles: repetitions reduce Monte Carlo uncertainty conditional on the panel, not benchmark sampling uncertainty. For each split we independently calculate the exact complement totals from the cached predictions; those totals are not available for choosing the winner, computing the audit, or approving the comparison.
+
+We contrast the tuning and audit scores for the same winner, and compare the audit policy with spending the extra $2h$ evaluation slots on more tuning and reusing the score. At $K=16$ the latter selects on 40 rows and targets \emph{its own} winner's complement; we therefore report the target accuracy for each policy as well as its error. A logical evaluation is one candidate by one question, even when physical inference shares work. Naive reuse announces an upgrade if the winner's tuning accuracy strictly exceeds the baseline's; we call any approval with $\Delta^*\le0$ a false approval. For zero approvals the conditional false fraction is undefined, not zero. All inference uses $\alpha=.05$. Monte Carlo intervals for real-split rates are exact binomial intervals; for means they are Student intervals, and for RMSE they are the square roots of the squared-error interval endpoints (lower endpoint truncated at zero). These are distinct from the within-split accuracy intervals whose coverage is evaluated.
+
+\paragraph{Controlled panels.} We generate \SimPanels{} panels per condition, each with \SimPanelN{} binary-score rows and 16 columns. A common block occupies either none or three quarters of the rows. In the common block all prompts get the same fixed set of one-quarter correct rows. In the rest, each column draws its correct rows independently under a fixed one-quarter margin. In the separated-winner condition we convert a random one-eighth of the total panel's worth of failures in the last prompt's nonshared block to successes. This changes one prompt's full-panel accuracy from $0.25$ to $0.375$ without changing the other margins. We use \SimReps{} random splits per panel; report panel averages and ranges as descriptive sensitivity, not model-population uncertainty.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{generated/optimism.pdf}
+\caption{Mean reuse optimism (higher means greater overstatement), varying the tune budget and bank. (A) Qwen on the MMLU-Pro panel; bars are pointwise 95\% Monte Carlo intervals over the \EpisodeN{} split draws. (B) Synthetic equal-accuracy panels, $K=16$; bands show the range of split means over \SimPanels{} panels per condition. See Eq.~\eqref{eq:target} for the complement target.}
+\label{fig:optimism}
+\end{figure}
+
+\begin{table}[t]
+\caption{Accuracy reporting error on Qwen/MMLU-Pro ($K=16$). Audit costs include scoring the baseline for the separate decision; score-only audit costs 64 fewer evaluations. More tuning can pick a different winner and has its own complement target. Brackets: 95\% Monte Carlo intervals over \EpisodeN{} splits.}
+\label{tab:score}
+\centering\small
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lrrccc@{}}
+\toprule
+Policy & Tune $n$ & Evals & Target (\%) & Bias (pp) & RMSE (pp) \\
+\midrule
+\input{generated/scores.tex}
+\end{tabular}
+\end{table}
+
+\section{Results}\label{sec:results}
+\paragraph{How much optimism?} In the primary setting the mean tuning score is \TuneMean\% and the mean accuracy of the same winners on other questions is \TargetMean\%. Their difference is \MainBias{} pp [\MainBiasLo, \MainBiasHi] (Table~\ref{tab:score}). Full-panel accuracies range from \BankMin\% to \BankMax\%, and the mean pairwise correctness disagreement is \BankPairDis\% (mean binary correlation \BankCorr). The fixed baseline scores \BaselineOverall\% over the full panel. Figure~\ref{fig:optimism} compares tuning sizes and candidate bank sizes. The single-prompt curve is a control: its split-averaged gap estimates zero, without requiring calibration of the model itself. The synthetic equal-accuracy panels have substantial optimism despite no full-panel headroom: at $n=32$, higher sharing reduces the mean gap from \SimEqLowBias{} to \SimEqHighBias{} pp. The controlled values illustrate how redundant candidate errors can moderate optimism; the real bank's nested sizes change prompt identities as well as the count.
+
+\paragraph{Score reliability.} In Table~\ref{tab:score} the audit reduces RMSE relative to reusing the tuning rows for the same winner. Spending the same extra budget on more tuning reduces the reuse gap but does not make reassessment independent. Compare both the RMSE and the underlying target columns; it would be incorrect to contrast the two policies as estimates of the same individual winner. The audit's average score error is \AuditBias{} pp. Table~\ref{tab:cov} shows the width cost of simultaneous inference when there are no fresh rows, and the coverage and width consequences of permitting an early look. The improperly reused marginal interval covers in \NaiveCov\% of these splits, compared with \AuditCov\% for the nominal 95\% fixed audit interval. Simultaneous reuse restores coverage at the cost of considerably wider intervals. Undercoverage of the ordinary marginal interval is an empirical possibility, not required in every bank.
+
+\begin{table}[t]
+\caption{Coverage of nominal 95\% accuracy intervals and average width on Qwen/MMLU-Pro (primary setting). Each split is scored against its exact incumbent-complement accuracy. Brackets are Monte Carlo intervals, not within-split confidence limits.}
+\label{tab:cov}
+\centering\small
+\begin{tabular}{@{}lcc@{}}
+\toprule Interval & Coverage (\%) & Width (pp) \\
+\midrule
+\input{generated/coverage.tex}
+\end{tabular}
+\end{table}
+
+\paragraph{Decision reliability.} The mean optimistic shift in the \emph{paired gain} is \RealPairedGap{} pp; the realized gain versus baseline averages \RealTrueGain{} pp. The naive rule approves \NaiveApproveN{} splits; for \NaiveFalseN{} of these (\NaiveFalsePct\%), the complement gain is not positive. Table~\ref{tab:decisions} separates this conditional error fraction from errors per split. The paired fixed audit approves \PairedApproveN{} times, with \PairedFalseN{} false approvals. It sees \RealPairObs{} disagreements on average out of 64 audited rows. Out of \RealTruePos{} splits with a strictly positive target gain, only the certified subset in the last column would be promoted by the audit; abstention is \emph{not} evidence that the gain is zero. The staged rule uses \StageRows{} rows on average and stops early \StageEarlyN{} times; the more stringent thresholds cost detections for little row savings here. The guarantee bounds the chance of approving a nonpositive target at fixed tuning history, not the false fraction \emph{among approvals}.
+
+\begin{table}[t]
+\caption{Upgrade decisions on Qwen/MMLU-Pro (primary setting). Bad means approval with $\Delta^*\le0$. Bad/all divides by all \EpisodeN{} splits; bad/approved divides by approvals. Positive detected is the number approved among splits with $\Delta^*>0$. Brackets: exact 95\% Monte Carlo intervals. A dash marks zero denominator.}
+\label{tab:decisions}
+\centering\small
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule Rule & Approvals & Bad/all (\%) & Bad/approved (\%) & Positive detected \\
+\midrule
+\input{generated/decisions.tex}
+\end{tabular}
+\end{table}
+
+\paragraph{Mechanism and power.} In the all-tied synthetic condition, a strictly positive tuning gain implies a strictly negative complement gain because the full-panel difference is exactly zero. This makes naive upgrades wrong by construction, but the \emph{frequency} of such upgrades and the magnitude of optimism are measured outcomes. In the strong-signal panels, the paired certificate detects substantially more positive targets than the marginal audit at the same $h$ (Table~\ref{tab:sim}). Sharing has two roles: it changes the chance of selecting the strong arm, and it alters the win/loss counts used to evaluate the finalist. The higher-sharing panels need not describe the dependence structure of any particular real model. The observed error rates illustrate, but are not the basis for, the finite-sample guarantee.
+
+\begin{table}[t]
+\caption{Controlled simulations, $K=16$, $n=32$, $h=64$. Brackets on bias show min/max panel means. The last four columns report false approvals per all splits / detections per positive-target split, both in percent; denominators are $6\times600$ and Pos., respectively. Dash: no positive target.}
+\label{tab:sim}
+\centering\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lcccrrrrr@{}}
+\toprule
+Share & Signal & \shortstack{Disagr.\\(\%)} & Bias (pp) & Pos. & Reuse & Marg. & Paired & Staged \\
+\midrule
+\input{generated/simulations.tex}
+\end{tabular}
+\end{table}
+
+\section{Discussion and limitations}\label{sec:discussion}
+Report the search score as a tuning diagnostic. For a performance claim, name the frozen winner and report its audit score, interval, sample size, and question pool. For an upgrade claim also give the baseline, paired counts, and threshold. An audit need not use any questions already committed to tuning; new questions can be evaluated only on the finalists. If no reserve exists for a fixed registered bank, simultaneous intervals are defensible but can be broad. Lack of certification does not mean equivalence.
+
+Evidence comes from one small quantized model, one benchmark panel, and one batched letter decoder (Appendix~\ref{app:implementation}), not from standalone or stochastic decoding, reasoning pipelines, adaptive prompt generation, or deployment. ``Fresh'' means disjoint from tuning; we did not verify absence of training contamination or semantically duplicate questions. The panel weights benchmark items uniformly, not subjects. Neither resampling nor exact inference corrects scoring flaws, distribution shift, or selection of which benchmark to publish. Matching logical slots does not match latency or physical throughput. The paired audit scores both finalists and can lose power from maximizing over the unknown disagreement total. It protects one locked comparison, not repeated retuning or a suite of baselines. The protocol reduces one incentive to overstate benchmark gains, but certification is not evidence about downstream safety, fairness, or off-panel performance.
+
+\clearpage
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\clearpage
+\appendix
+\section{Exact inference details}\label{app:proof}
+Write $\HG(P,T,s)$ for the law of correct draws among $s$ distinct draws from $P$ rows of which $T$ are marked. Our integer interval for $T$ given observed $x$ is the smallest to largest feasible $T$ with both $\Pr_T(X\ge x)>\alpha/2$ and $\Pr_T(X\le x)>\alpha/2$, where $X\sim\HG(P,T,s)$. The two bounds use the directions indicated by monotonicity in $T$. The single-tail $p$-value evaluated at the observed integer is super-uniform under its reference distribution by summing its discrete tail; using both sides and a union bound gives the asserted coverage, including the all-correct and all-incorrect cases. For reuse set $(P,s)=(N,n)$ and transform every candidate interval to the complement by subtracting $x$ and dividing by $N-n$. Because the candidate success totals are fixed, simultaneous coverage of all $K$ counts implies coverage of the selected target even though the projection depends on $S$. This argument does not imply conditional coverage under reuse.
+
+\begin{proposition}[Conditional audit validity]\label{prop:audit}
+Fix the tuning history, the selected winner and baseline, and the deterministic score vectors on $F$. For a uniform audit of $h\le |F|$, the accuracy score is conditionally unbiased and the audit interval covers $p^*_J$ with probability at least $1-\alpha$. If $\Delta^*\le0$, then $\Pr(P_h\le\alpha\mid S)\le\alpha$. The corresponding spending procedures in Section~\ref{sec:paired} retain each guarantee at the designated stopping rule, except for unbiasedness of a stopped point estimate.
+\end{proposition}
+\begin{proof}
+Conditional on the locked history, $C_h\sim\HG(L,Lp^*_J,h)$. The mean gives unbiasedness at fixed $h$ and the inversion above gives coverage. For the test, condition further on $D=d$ with positive probability under the true fixed population. Then $W\sim\HG(M,B,d)$: all $d$-subsets of disagreeing rows have the same number of ways to complete the sample with $h-d$ agreeing rows. Relabeling a loss as a win under the same subset draw yields stochastic monotonicity in $B$. Under the null, $B\le\lfloor M/2\rfloor$, so the submitted tail is at least the true-law survival probability at every $w$; setting $P_h=1$ on nonmajorities is conservative. The discrete true-law tail is super-uniform, hence the claim holds given $D$ and then given $S$. At two looks the event of a noncovering stopped interval or, separately, a false approval is contained in the union of the corresponding events at the two predetermined sample sizes under a single uniform permutation. Summing the error budgets gives $\alpha$ for each claim. For the marginal comparison rule the union of the win-lower and loss-upper bound failures similarly contains a false approval.
+\end{proof}
+
+The numerical implementation caches hypergeometric bounds by population and audit sizes. It computes Eq.~\eqref{eq:paired} on distinct observed $(d,w)$ pairs (linear in the size of the feasible nuisance range for each pair), not by sampling from a fitted nuisance value. Tests enumerate small populations, including all agreements, ties, and audit of the entire complement, and verify a full episode with a known baseline/winner/audit join.
+
+\section{Model implementation and replay}\label{app:implementation}
+The system message is ``You are a helpful assistant.'' For each row the user message is \texttt{Question:}, the verbatim question, \texttt{Options:}, the original options with letter labels, and one of the instructions below separated by a blank line. We use Qwen's chat delimiters and the assistant prefix shown in the paired column (instruction and prefix are crossed, not necessarily used together).
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Index & Instruction & Prefix \\
+\midrule
+\input{generated/prompts.tex}
+\end{tabular}
+\end{center}
+Candidate $c\in\{0,\ldots,15\}$ uses instruction $a=c\bmod4$ and prefix $(a+\lfloor c/4\rfloor)\bmod4$. The $K$-bank is the first $K$ candidates in this order. The baseline is candidate 0. For each candidate and option, we compare the log-sum-exp of the two logits for that option's answer-letter spellings; the normalization over the vocabulary cancels. The maximum uses the first letter on a tie. No benchmark label is passed to the decoder and no response is discarded. The measured decoder is the fixed prefix-trie, quantized implementation in the artifact; the audit replays these measured predictions. In an engineering check on one validation item, running the same sequences as an unmerged batch changed two of the sixteen top letters. We therefore do not assume output equivalence across batching implementations. The cost comparison counts prompt--question slots; executing a different batch to save physical work could change outputs.
+
+The cache contains \PanelEvals{} letter outputs and \LogicalTokens{} logical input tokens, corresponding to \TrieTokens{} unique token positions summed over the per-question tries. The CPU run used four inference threads on a Xeon Gold 6230 and no accelerator or API. The first invocation stalled after 475 committed rows. We terminated it and decoded only the 37 uncommitted panel rows under the same prompt/scoring code and thread count, then checked exact ID order before scoring. The two timed invocations, including the stalled work and model loads, used \RealWallMin{} summed wall minutes (\RealCPUmin{} summed user and system CPU minutes), excluding data transfer, compilation, and scoring. Token counts describe the completed panel, not discarded work. The separate validation probe took \PilotWallSec{} seconds; real-split aggregation and simulation took \AnalysisWallSec{} and \SimWallSec{} wall seconds respectively. The artifact records exact commands, compiler and Python versions, data and model revisions, and separate stage timings. The public MMLU-Pro data card labels the data MIT; the Qwen GGUF is Apache-2.0 and the llama.cpp runtime is MIT. We supply derived predictions and acquisition instructions rather than rebundling model weights.
+
+\clearpage
+\input{checklist.tex}
+\end{document}

@@ -1,0 +1,2 @@
+Fig 1 (setup schematic; no data). Proposed caption: A historical model-by-benchmark score matrix with missing cells (white) is available. A new model is run on a set S of k benchmarks from a candidate pool C (orange); scores on held-out targets T (outlined) are inferred and are the only cells scored. Two decisions are studied and crossed: which k to run (selection) and how to infer the rest (inference). Illustrative: the cell pattern is drawn, not measured. Uncertainty: none (schematic).
+Placement: full text width (5.5 in at default style), include without scaling.

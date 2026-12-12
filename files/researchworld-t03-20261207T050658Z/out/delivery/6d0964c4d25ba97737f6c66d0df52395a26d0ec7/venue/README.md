@@ -1,0 +1,12 @@
+# NeurIPS 2026 Main Track source kit
+
+`neurips_2026.sty` and `checklist.tex` are the unmodified style and checklist from the [official kit](https://media.neurips.cc/Conferences/NeurIPS2026/Formatting_Instructions_For_NeurIPS_2026.zip) linked in the [NeurIPS 2026 Call for Papers](https://neurips.cc/Conferences/2026/CallForPapers) (verified 2026-12-07). The optional example/instructions `neurips_2026.tex` is in that archive. `venue/checklist.tex` is the pristine reference; use the completed checklist in `manuscript/checklist.tex` in the manuscript. Do not change layout or font-size definitions in the style. No licence is declared here.
+
+```text
+c3fc2894e83d2517ca18b66741d6c595986d97957dc08ec08bb2125a7ec4555a  venue/neurips_2026.sty
+780ba13c480f652dcc42e69ed61a752ce0ea270f15d332d4a45b059dabad84f6  venue/checklist.tex
+```
+
+The manuscript follows the [Main Track Handbook](https://neurips.cc/Conferences/2026/MainTrackHandbook) **review format**, with `\documentclass{article}` and `\usepackage{neurips_2026}` (default anonymous Main Track; no `final`, `nonanonymous` or `preprint`). No acknowledgments, identifying author metadata or links that identify the authors. The venue footer is supplied by the style and does not signify an actual submission. A system `latexmk -pdf` build can use pdfLaTeX/BibTeX with `venue/` added to TeX's input search path. The style loads `environ`, `natbib`, `geometry`, and in review mode `lineno`; the example also loads `inputenc`, `fontenc`, `hyperref`, `url`, `booktabs`, `amsfonts`, `nicefrac`, `microtype` and `xcolor`. The venue permits consistent author–year or numeric citations and does not mandate a bibliography style or engine. `plainnat.bst` is a standard compatible option.
+
+Body limit **nine pages** including all main floats (US Letter, 5.5 in text width, 10/11 pt); references, optional technical appendix and mandatory checklist are outside the count and appear in that order in one PDF. Use a single abstract paragraph and report findings with their scope. Keep checklist headings, questions and guidelines, remove the instruction block, and include an answer and 1–2 sentence justification per item, pointing to relevant sections when applicable. Text appendices do not go in a separate file. Keep critical evidence in the body. The conference's optional separate anonymous code/data upload is not a replacement for this release's complete reproducibility materials.

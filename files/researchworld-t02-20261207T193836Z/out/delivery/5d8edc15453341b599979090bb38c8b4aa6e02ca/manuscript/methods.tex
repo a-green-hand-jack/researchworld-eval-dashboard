@@ -1,0 +1,37 @@
+\section{Methods}
+\label{sec:methods}
+
+\paragraph{Task and ordinary widths.}
+For prime $p$, the data comprise every ordered pair $(a,b)\in\{0,\ldots,p-1\}^2$, labeled $(a+b)\bmod p$. A seeded permutation selects the training pairs without replacement; the remaining pairs form the held-out set. Only the training pairs contribute to the updates. The task is to predict unseen combinations of residues, not to extrapolate to new residues or a new operation. Each seed block uses the same split across arms, with separate initialization streams for the three ordinary widths. Models do not receive the arithmetic rule: their logits are
+\begin{equation}
+ z(a,b)=\bigl(X_{a,:}+Y_{b,:}\bigr)^{\odot 2}B,
+ \label{eq:square-mlp}
+\end{equation}
+where $X,Y\in\mathbb R^{p\times w}$ are position-specific trainable tables and $B\in\mathbb R^{w\times p}$ is the readout. Superscript $\odot 2$ denotes elementwise squaring. The narrow (N), middle (M), and wide (W) arms have $w=64,128,256$ hidden channels, respectively. With no biases, there are $3pw$ trainable scalars. We use independent Gaussian initializations with standard deviation $1/\sqrt{2}$ for the input tables and $1/\sqrt{w}$ for the readout. All arms use mean cross-entropy on the full training set and AdamW \citep{loshchilov2019decoupled}, with learning rate $0.01$, decoupled weight decay $1$, $\beta_1=0.9$, $\beta_2=0.999$, and $\epsilon=10^{-8}$. The schedule is fixed at $H=12{,}000$ updates, on CPU in float32 with subnormals flushed to zero. Widths are compared at equal updates, not equal compute.
+
+\paragraph{The two clocks.}
+We score accuracy every 25 updates, including zero and $H$. Let $F$ be the first detection of sustained training fit ($\geq99\%$ accuracy), and $G$ the first detection of sustained held-out generalization ($\geq95\%$ accuracy). Each is timestamped on the \emph{third} consecutive qualifying assessment, not the first in hindsight. A completed run with no detection by $H$ is right-censored, not assigned an event at $H$. For timing contrasts only, define capped clocks $F^*$ and $G^*$: each is the detected time or, for a completed run without that detection, $H$. Our measure of waiting is
+\begin{equation}
+ L=\frac{(G^*-F^*)_+}{H},\qquad x_+=\max(0,x).
+ \label{eq:wait}
+\end{equation}
+It includes runs with no fit or no observed generalization and need not reflect uninterrupted fit. Separately, a detected $G$ is classified as delayed if it follows a detected $F$ by at least $0.05H$ updates. A delay at these thresholds does not by itself establish an abrupt accuracy transition.
+
+\paragraph{Widening at the same fitted function.}
+If N reaches $F<H$, we copy its current parameters and AdamW state to a widening arm (BF) and continue N unchanged. The decision uses only N's training accuracy; held-out scores do not set the trigger or the training budget. BF appends pairs of newly initialized channels, each pair initially having identical inputs and opposite outgoing weights. Their logit contributions cancel for every input at insertion. The next update trains both members independently. The retained block keeps its optimizer state and the added block has a fresh AdamW optimizer with the same hyperparameters. The first training-fit detection is therefore shared by construction, but the available gradient directions can change after the fork. When N completes the run without fitting before the horizon, BF is the same run as N. A first held-out detection at or before the fork is shared and cannot be moved by widening. An at-initialization arm (B0) uses the same added block and initial narrow logits from update zero. B0 controls the construction of the expansion, not the number of prior updates to the new channels.
+
+\paragraph{Primary contrasts and scope.}
+The development phase selected a regime in which an active fork could change held-out timing within the horizon (Appendix~\ref{app:development}). The primary protocol assigns 512 paired seed blocks on addition mod~31, training on 528 of the 961 pairs and scoring the other 433. The primary contrasts are W minus N in $L$, and BF minus N in $G^*/H$. The first concerns ordinary width from initialization; the second concerns a policy that expands at first fit. We keep all assigned blocks, not just those with a delayed detection or an active fork. Higher-coverage comparisons at the same prime match nested training sets and initial draws on fixed subsets of the primary blocks: the $624/961$ regime uses 256 blocks and the $576/961$ regime uses 80. Each regime uses its own held-out complement. A separate 80-block panel at $p=47$ uses $1{,}214$ training and 995 held-out pairs, with separately seeded splits and initializations. These scope comparisons are secondary; neither held-out pairs nor repeated checkpoints are independent replicates.
+
+\paragraph{Deciding what moved.}
+We estimate the means of paired differences. The primary family consists of the two primary contrasts and the W--N contrasts in $F^*/H$, $G^*/H$, and $O=(F^*-G^*)_+/H$. Each tail of the five bounded-mean intervals has level $0.005$, giving simultaneous confidence of at least $95\%$ (Appendix~\ref{app:inference}). A run that fails before the end of follow-up is not a right-censor at $H$. We bound unknown differences instead of dropping assignments (Appendix~\ref{app:inference}). The practical margin is $\delta=0.05$ of the horizon (600 updates for a single clock). An interval must lie strictly inside $(-\delta,\delta)$ to establish mean equivalence; an upper limit below $+\delta$ excludes a delay of that magnitude but need not establish equivalence. In particular, an upper limit below $-\delta$ supports acceleration.
+
+For the native comparison, writing $\Delta$ for W minus N, the exact accounting identity is
+\begin{equation}
+ \Delta L=\Delta(G^*/H)-\Delta(F^*/H)+\Delta O.
+ \label{eq:decomposition}
+\end{equation}
+The non-fit remainder $R=\Delta(G^*/H)+\Delta O=\Delta L+\Delta(F^*/H)$ lets us check the two terms jointly. We attribute a longer gap to earlier fit in this accounting sense only if the simultaneous bounds show both an increase in $L$ and a decrease in $F^*/H$ beyond $\delta$, with both the generalization shift and $R$ equivalent to zero. This is not a causal mediation test.
+
+\paragraph{When is a fork test informative?}
+A small capped policy effect is not necessarily evidence against post-fit competition: if N never reaches $G$, BF cannot be observed to take longer before $H$. We track whether N fits before $H$ while still waiting for $G$ (indicator $A$) and, in these blocks, the maximum observable additional delay $C_+=(H-G_N^*)/H$. We also track reverse headroom $C_-$ and whether the added block contributes a measurable logit signal ($V$; Appendix~\ref{app:fork-checks}). An upper bound below $+\delta$ weighs against the predicted slowdown if all insertions pass their state and prediction checks, at least half the assigned blocks give an opportunity ($A=1$), and mean $VC_+$ across \emph{all} assigned blocks is at least $0.10$. The reverse gate uses mean $VC_-$. These are interpretation checks, not criteria for including runs. A slowdown with lost fit would not support the prediction of interference despite retained fit. We measure whether BF retains training fit and compare its full and old-only logits at matched assessments to measure the contribution of added logits and to compare the co-trained retained readout with the unmodified continuation.

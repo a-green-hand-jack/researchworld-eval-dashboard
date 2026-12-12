@@ -1,0 +1,7 @@
+# System-build presentation check
+
+For `paper-repo` dev build `built-from` `03718f78e8b6491eb35c29038c73ab2e20c76888` (obtained from `document:dev/document.pdf`), the three held-out main PDFs are in pp. 5–7. PyMuPDF extraction of each placed figure's DejaVu spans gives **9.25 TeX pt** minimum in all three. The setup table on p. 3 uses **9.00 TeX pt** text. All three figures and their captions occur before References begins on p. 8. `pdffonts` shows the figure fonts embedded as CID TrueType. Individual generated appendix plot PDFs also have 9.25 TeX pt text at native width.
+
+The subsequent full appendix build (`built-from` `d02f82a213f7c354ba3a8bc7cb97664dbeb7783a`) places all seven figures at native width: main figures on pp. 5–7, the three cap sweeps on pp. 30–32, and the margin diagnostic on p. 37. All placed figure spans extract at **9.25 TeX pt** and within the 108–504 PDF-pt text bounds. Ordinary table text extracts at 9.00 TeX pt (mathematical superscripts are smaller by convention). The build log reports no overfull exhibit box or oversized float. Fonts are embedded, with no Type 3; References start on p. 9 and the checklist on p. 39.
+
+The merged candidate's system build (`main/built-from` `083370b9fe52822202c414aaa40352dee18f466a`, 44 pp.) has all seven figures at **9.25 TeX pt**, on pp. 5–7, 29–31, and 36, with embedded fonts and no overfull boxes or oversized floats in the build log. References begin on p. 8 and the checklist on p. 38. The focal two-full-run p95 in the results text and the appendix cost ledger is consistently 6.74 ms.

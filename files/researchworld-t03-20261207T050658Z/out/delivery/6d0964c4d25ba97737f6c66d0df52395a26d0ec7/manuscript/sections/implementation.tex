@@ -1,0 +1,66 @@
+\section{Data, fits and execution}
+\label{app:implementation}
+
+\paragraph{Inputs and split.}
+We use the original mixed-attribute German Credit table and the original numeric Pima table with no conversion of zeros to missing values. We apply the folktables 0.0.12 ACSIncome eligibility filter to California person records, fill missing predictors with the folktables $-1$ sentinel and group people by household identifier. No outcome stratification or survey weighting is used. We sort groups by a deterministic pseudorandom hash, assign the first $\lfloor0.7n\rfloor$ groups to training and groups through $\lfloor0.8n\rfloor$ to development. The remaining groups are eligible for evaluation. Separately keyed hash orders choose one record per measured group, the 400 evaluation households for ACS and the 16 background records per dataset from training. All German Credit and Pima evaluation groups enter the panel. The background is ordered and kept fixed in every call. The two development subsets (12 for the cross-check and timing pilot, 64 for a precision probe at the primary cap, with the smaller subset contained in the larger one) are disjoint from the evaluation groups. The roster and scoring rules are locked before evaluating held-out explanations.
+
+\paragraph{Fitted score.}
+Within each dataset the logistic regression and MLP use featurewise standardization for numeric features and one-hot categories with an all-zero encoding for unobserved categories, all fitted on training records. The logistic regression uses $C=1$, a 1,000-iteration cap and tolerance $10^{-6}$. Both MLPs have hidden widths 32 and 16, ReLU activations, $\ell_2$ regularization with \texttt{alpha}=0.01 and an initial learning rate of 0.002. Training caps are 40 iterations with minibatch size 256 on ACS and 100 with minibatch size 32 on Pima; there is no validation early stopping. We evaluate the score before the sigmoid. The boosted trees use one numeric column per original attribute (including source category codes), 160 trees with depth at most three, learning rate 0.05, subsample fraction 0.85, and minimum leaf size 30 on ACS and 10 otherwise. We use the binary decision function, not its probability transformation. AUROC on the measured panel describes the fits, not a model-selection competition.
+
+\paragraph{Repeatability and resource accounting.}
+Distinct keys for development and test, dataset, classifier, group, estimator, cap and repeat determine the pseudorandom streams. A separate within-case ordering interleaves the estimator/cap/repeat combinations to avoid always timing an arm first or last. Setting $m-2$ in Kernel SHAP reserves both endpoint masks before any reduction by invariance or enumeration. Leverage SHAP retains the published solver's fixed-count sampling across all players with empty and full masks budgeted. Permutation SHAP spends its ceiling on complete forward/reverse pairs, each with $2p_x+1$ mask entries for $p_x$ varying players. The one-mask case arises if none vary. We count both charged and distinct visited masks; visiting all effective masks does not imply that a permutation average has exact Shapley weights. Physical predictor rows include only those actually scored, so they need not be proportional to mask counts; the fixed baseline is cached in the shared Kernel/Leverage setup, while permutation masking skips redundant background scores for exactly invariant entries. Timed warm calls include instrumentation inside the estimator, such as masker tracing. Setup and development warmup are logged separately, and native tree or additive operations do not appear as black-box model rows. In the equal-total-ceiling comparison, sequential two-run latency is the sum of both warm times, including runs whose result is withheld.
+
+\paragraph{Computation.}
+The held-out calculations ran on Intel Xeon Gold 6230 CPUs using 16 workers with one numeric thread each. The held-out shards used 0.705 CPU-hours in total, including shard setup, validation and I/O but excluding data preparation, fitting, preflight and reduction; peak recorded resident memory was about 350 MiB per worker. The per-arm CPU and wall summaries distinguish warm calls from shared setup and are complemented by the full reproduction runtime and failure record.
+
+\paragraph{Research workflow.}
+\label{app:workflow}
+Language-model agents contributed to study design, implementation, analysis checks and manuscript preparation. No language model was a predictor or explainer, supplied an attribution or label, or scored an outcome; the reported quantities come from the released, executable analysis.
+
+\section{Exact reference and same-game checks}
+\label{app:oracle}
+
+\paragraph{Enumeration and additive reference.}
+Enumeration evaluates Equation~\eqref{eq:game} for each subset and computes
+\begin{equation}
+ \phi_j^*=\sum_{S\subseteq D\setminus\{j\}}
+     \frac{v_x(S\cup\{j\})-v_x(S)}{p\binom{p-1}{|S|}}.
+ \label{eq:enumeration}
+\end{equation}
+With a score $c+\sum_j f_j(x_j)$, each term before weighting is $f_j(x_j)-|B|^{-1}\sum_{z\in B}f_j(z_j)$, independently of $S$. This gives the analytic reference without a model-evaluation grid. The additive path is checked against enumeration on development cases, including a full German Credit game.
+
+\paragraph{Two computations for trees.}
+For a tree leaf, foreground row $x$ and background row $z$, collect the distinct path features for which only $x$ satisfies all its path tests into $A$ and those for which only $z$ does into $D'$. If both values each pass all path tests for a feature, that feature imposes no condition. If neither can, that leaf contributes zero for this pair. Otherwise the indicator of the leaf is $1\{A\subseteq S,\,D'\cap S=\varnothing\}$. In a uniformly random permutation of players, a player in $A$ turns this indicator on when it is last among $A$ and before all of $D'$. A player in $D'$ turns it off when it is first among $D'$ and after all of $A$. With $a=|A|$ and $d=|D'|$, the respective marginal contributions are
+\begin{equation}
+  \frac{(a-1)!\,d!}{(a+d)!}\quad(j\in A),\qquad
+  -\frac{a!\,(d-1)!}{(a+d)!}\quad(j\in D').
+ \label{eq:leaf}
+\end{equation}
+We sum these terms weighted by the leaf score and boosting learning rate and average over background rows. We use this computation to verify the German Credit TreeSHAP reference per evaluation case, not as its timed native computation. For ACS and Pima boosted trees, enumeration is the reference and independently checks the timed TreeSHAP variant. In an initial Pima development run, the uncast background disagreed with enumeration because the tree predictor evaluates splits after a \texttt{float32} cast. We match that cast for the background as well as the case in TreeSHAP and in the independent leaf calculation. Baseline and efficiency checks are additional to these coordinate-level comparisons.
+
+\paragraph{Masking and budget verification.}
+Kernel SHAP and the independent masker used by Permutation SHAP can treat numerically close inputs as invariant. In a development check using a fitted stump, we place close but distinct values on opposite sides of a split. Both unmodified invariance checks miss the dependence; with strict equality, both estimators recover the enumerated attribution, as does Leverage SHAP. We retain exact equality skipping for dense finite input, including the case where all features are invariant. Development checks also compare the fast raw-score implementation to the fitted models, replay a seed, trace charged masks and scored rows, and compare saturated Kernel and Leverage explanations to enumeration in Pima. These are implementation checks, not evidence of held-out pass rates.
+
+\section{What agreement and exact margins identify}
+\label{app:geometry}
+
+\paragraph{Agreement cannot identify correctness on its own.}
+Let $p_t(x)$ be the probability that one call on $x$ yields a valid output displaying signed set $t$, and let $t_*$ be the exact set. Independence for two executions of the same procedure implies
+\begin{equation}
+  q(x)=\sum_t p_t(x)^2,\qquad w(x)=q(x)-p_{t_*}(x)^2.
+  \label{eq:pairs}
+\end{equation}
+A procedure that always gives one set has $q(x)=1$ whether that set is right or wrong. Even when the pair agrees, the signed-set event does not constrain either estimate's numerical error. We estimate the probabilities from held-out cases with an exact reference, rather than interpreting agreement as a surrogate for truth.
+
+\paragraph{Proof of the sufficient radius.}
+Write $\delta=\|h-\phi^*\|_\infty$. By the reverse triangle inequality, the magnitude of each coordinate changes by at most $\delta$. If $E<\rho$ in Equation~\eqref{eq:radius}, each selected magnitude is at least $a_3-\delta>a_4+\delta$, which upper-bounds every unselected magnitude. Moreover, $a_3-\epsilon>\delta$; perturbing any selected coordinate cannot reach the zero-sign band or switch its sign. Thus membership and signs are unchanged. If the bound is zero or the inequality fails, this implication makes no claim about the display.
+
+\section{Uncertainty calculations}
+\label{app:intervals}
+
+For the designated-seed rate we construct the Clopper--Pearson lower limit with unknown outcomes set to failure and the upper limit with unknown outcomes set to success, using two tails of size $0.05/(2\cdot8)$. For the designated-pair rate we use the same construction with family size five and the number of agreeing groups as the denominator. An agreeing pair does not require a known reference. If the reference is unknown, its contribution to wrong agreement ranges from zero to one; zero measured agreement makes conditional risk undefined. With fixed-roster rather than binomial uncertainty, we bound the mean of independent, potentially heterogeneous bounded outcomes with Hoeffding's inequality. For conditional risk we invert the bound on the mean of $W_i-tQ_i$, where $Q_i$ and $W_i$ indicate agreement and wrong agreement for the designated pair in group $i$ and $t\in[0,1]$. This variable ranges from $-t$ to $1-t$. The ratio bound is obtained only if measured agreement has a nonzero denominator.
+
+The all-repeat analyses use 4,096 percentile-bootstrap resamples of whole groups. Matched methods and caps share resamples; risk ratios are computed from resampled numerators and denominators, not by averaging casewise ratios. We bracket outcomes with missing reference by bootstrapping the adverse and favorable assignments; differences pair the adverse endpoint of one arm with the favorable endpoint of the other, and vice versa. Constant group contributions use bounded-response Hoeffding limits instead of a zero-width percentile interval. For risk ratios, the boundary adjustment also covers sparse support (too many empty-denominator resamples), with the bound on the numerator-minus-risk-times-denominator scaled by observed coverage. Separate pointwise intervals do not constitute a simultaneous band.
+
+\paragraph{Radius contrast at a stratum boundary.}
+The original contrast bootstrap resamples within strata; although the estimated difference can vary, a stratum with no observed failures contributes no bootstrap variance. After observing the held-out results, we replaced the original margin decisions with boundary-safe intervals, retaining the same strata, outcomes and margin. For each extreme stratum $s$, let $n_s$ be its group count and $\widehat p_s$ the mean of the 16-run failure fractions across its groups. Conditional on $n_s$, we model these $[0,1]$ fractions as independent draws within that stratum. Inverting the Bernoulli-KL Chernoff bound gives limits $L_s,U_s$ around $\widehat p_s$ by solving $n_s\,\mathrm{KL}(\widehat p_s\Vert p)=\log(4/0.05)$, with an endpoint at 0 or 1 if the mean is on that boundary. Here $\mathrm{KL}$ is the divergence between Bernoulli distributions. The contrast interval is $[L_{\rm fragile}-U_{\rm separated},\,U_{\rm fragile}-L_{\rm separated}]$ with at least 95\% pointwise coverage by a union bound. Repeat calls determine each group fraction; they are not independent group draws. For the separate fixed-roster target, Hoeffding's inequality applies to independent seed outcomes with absolute weights $1/(16n_s)$ in each stratum, holding cases and stratum membership fixed. A decision requires at least 20 groups in each extreme. An unknown reference can leave stratum membership unknown; none did in these data.

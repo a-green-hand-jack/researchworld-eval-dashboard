@@ -1,0 +1,141 @@
+\documentclass{article}
+\usepackage[main]{neurips_2026}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb,booktabs,graphicx,microtype,xcolor,hyperref,url}
+\usepackage{placeins}
+\input{paper/generated/numbers.tex}
+\expandafter\newcommand\csname numclaim\endcsname[5]{#3} % literal traceability sites, checked by the audit script
+\newcommand{\score}{\text{points}}
+\DeclareMathOperator{\tr}{tr}
+\title{Which Benchmarks Should We Run?\newline Whole-Task Probes for Predicting Leaderboard Scores}
+\author{Anonymous Author(s)}
+\begin{document}
+\maketitle
+\label{pages:first}
+\begin{abstract}
+An evaluator with an incomplete history of model scores can run a few benchmarks on a new model and predict the rest. Which benchmarks should they run, and how many are enough? We evaluate a greedy rule that picks benchmarks by the reduction in fitted prediction variance on the targets. To isolate information gained from which tasks were measured, we match the predicted targets across methods and hold out groups of models from fitting and tuning. At four probes on a 72-task English MTEB catalog, Trace reduces mean absolute error from \rMRand{} to \rMTrace{} score points versus uniform queries with the same predictor (paired gain \numclaim{MTEB-Gain}{abstract}{0.68}{score points}{MTEB core k=4}, 95\% group-reweighting range \rMLower--\rMUpper; \rMN{} models). But on those same probes a nonlinear neighbor predictor achieves \rMKnn{} points, and thinning the historical scores raises Trace's error to \rSTrace. Trace first stays below a five-point mean error at \rMKFive{} probes on the supported MTEB panel, but never does so on thinned MTEB or on the fixed-audit HELM Lite panel. On the six-task Open LLM board it takes just \rOKFive{} probe on average. The number needed depends on historical coverage, the predictor, and whether the target is a fixed set of tasks or whatever remains after measurement.
+\end{abstract}
+
+\section{Introduction}
+A leaderboard records what previous models scored, not just which models ranked first. If scores on distinct benchmarks co-vary, a new model's score on one benchmark can inform what it would score on another. This creates a decision before running the evaluation: given an allowance of $k$ whole benchmarks, choose which to run and predict the remaining scores. The unit is one benchmark run, not one example, a fixed number of tokens, or a GPU-hour. Our aim is to predict numerical scores rather than infer a latent ability or reproduce a ranking.
+
+There are two reasons the decision is difficult. First, highly variable or strongly correlated tasks can be redundant \emph{with each other}; what matters is the incremental information about the targets after the earlier choices. Second, a method can look better at predicting the unmeasured tasks by measuring the hardest-to-predict tasks directly. That is legitimate for completing a scorecard but does not show that the measured scores were more informative about the same unknowns. Missing archival scores pose a separate problem: a test cell without a recorded outcome cannot adjudicate a prediction.
+
+We make three contributions. First, we implement an overlap-regularized score covariance and a greedy, target-aware design, \textbf{Trace}, which uses only historical scores and the new model's $k$ measured scores. We derive its marginal selection rule and delineate what it does not optimize. Second, we run paired comparisons on an incomplete embedding leaderboard and two generative leaderboards, including a fixed-target test that isolates query choice under an identical predictor and a separate whole-catalog completion test. Third, we quantify the budget for a specified mean-error tolerance alongside model-level tails. At small budgets informative probes help, but changing the predictor can help as much or more. Even a mean below tolerance should not be treated as a certificate for a particular model.
+
+\section{Related work}
+\textbf{Shortening a benchmark versus skipping whole benchmarks.} \citet{polo2024tiny} use representative examples and item response theory to estimate aggregate benchmark scores from a small number of item responses. \citet{kipnis2025metabench} exploit item and ability redundancy to construct a sparse battery from several reasoning and knowledge benchmarks. Those methods can be complementary to our cost model: they require item-level histories and retain the option to take measurements within a task. We treat each recorded task metric as indivisible and assume only leaderboard aggregates. MTEB and HELM curate diverse evaluation settings \citep{muennighoff2023mteb,liang2023helm}; BenchBench studies sensitivity in benchmark agreement tests \citep{perlitz2024benchbench}. Agreement is relevant but does not compare query subsets at equal size on the same numerical targets.
+
+\textbf{Score prediction and design.} \citet{ruan2024observational} relate public-model benchmark performance to low-dimensional capabilities and scaling, including predicting downstream agentic scores from simpler benchmarks. \citet{polo2024sloth} use low-dimensional skills and resource scaling within model families for multi-benchmark prediction. We focus on which scores to acquire when neither resource metadata nor performance of smaller members of the new model's family is a required input. We do not compare against those systems under their native information assumptions. Our selector is a Bayesian $A$-type experimental-design rule on the target coordinates, related to sensor selection \citep{joshi2009sensor}. The factor baseline uses iterative rank truncation, related to low-rank matrix completion \citep{mazumder2010spectral}, but is not the nuclear-norm Soft-Impute algorithm. Our contribution is the task-level decision and matched empirical comparison, not priority for the conditioning formula or a general claim about every leaderboard.
+
+\section{Methods}
+\label{sec:methods}
+\subsection{Prediction and selection under a shared covariance}
+Let $X\in[0,1]^{m\times p}$ be the historical table with missing entries, and let $Y\in[0,1]^p$ be a new row. Let $A$ be the allowed probe set, $T$ the target set, and $S\subseteq A$ the chosen probes. For now assume $A\cap T=\varnothing$. A practical predictor clips the conditional linear estimate to $[0,1]$:
+\begin{align}
+  \widehat y_T &= \operatorname{clip}_{[0,1]}\left(\widehat\mu_T+\widehat\Sigma_{TS}\widehat\Sigma_{SS}^{-1}(y_S-\widehat\mu_S)\right), \label{eq:pred}\\
+  C_{\cdot\cdot\mid S} &= \widehat\Sigma-\widehat\Sigma_{\cdot S}\widehat\Sigma_{SS}^{-1}\widehat\Sigma_{S\cdot}. \label{eq:schur}
+\end{align}
+Without probes, the estimate is the column mean. This is the conditional mean and median in an unclipped Gaussian working model. Without Gaussianity and given exact moments it is still the best affine predictor under squared loss: subtracting its coefficient from any other coefficient adds a nonnegative quadratic form to the risk. Indeed, the residual is uncorrelated with the probe vector and its covariance is the Schur complement in Eq.~\eqref{eq:schur}. These statements do not assume a Gaussian leaderboard in the experiments.
+
+Using an unclipped Gaussian with known parameters and fixed $S$, expected total squared error is $\tr(C_{TT\mid S})$. Conditioning once more on coordinate $j$ subtracts $C_{\cdot j\mid S}C_{j\cdot\mid S}/C_{jj\mid S}$. The decrease on the targets is therefore
+\begin{equation}
+\Delta_j(S;T)=\frac{\sum_{t\in T} C_{tj\mid S}^2}{C_{jj\mid S}} .\label{eq:gain}
+\end{equation}
+Trace takes the largest decrease, updates $C$, and repeats to budget. This greedily prioritizes covariance with the targets that is not already explained by previous probes. At each prefix no new-model scores are required to choose the next probe. In the Gaussian model the covariance does not depend on probe values. The estimated loss need not match held-out loss, and minimizing trace is not generally equivalent to minimizing MAE: Gaussian expected MAE sums conditional standard deviations times $\sqrt{2/\pi}$ rather than conditional variances. Nor is the variance reduction generally submodular; suppressor variables can make a probe \emph{more} useful after conditioning. Appendix~\ref{app:theory} verifies both the update and a counterexample.
+
+To predict the actual remaining tasks in a deployment, set $T$ to the full catalog during selection. A task's fitted variance becomes zero once it is measured, so the same update evaluates the residual risk on the complement. This design values both measuring difficult tasks and obtaining information about others. For predetermined priorities one may instead weight terms in Eq.~\eqref{eq:gain}; neither weighted targets nor unequal costs are tested here.
+
+\subsection{Incomplete history and competing methods}
+\label{sec:comparators}
+We compute each column's mean and standard deviation from its observed fit scores; estimate each off-diagonal correlation on rows where both tasks were observed; and set it to zero for a constant pair or fewer than four shared scores. A pair with $n_{ab}$ observations is downweighted by $n_{ab}/(n_{ab}+20)$. The resulting correlation matrix need not be positive semidefinite. We floor its eigenvalues, renormalize the diagonal to one, shrink it toward the identity, and rescale by the observed standard deviations. This stabilizes conditioning without treating filled-in cells as ground truth. It does not correct selective reporting or guarantee valid covariance estimation under MNAR (missing not at random). The shrinkage strength is selected on validation groups, shared across the covariance-based selectors (Appendix~\ref{app:fit}).
+
+\textbf{Probe-selection controls (same predictor).} \emph{Uniform} uses nested uniformly random panels, averaging losses over eight draws. \emph{Entropy} greedily maximizes the conditional variance of the next probe, the Gaussian log-determinant increment for the selected measurements; it does not explicitly target the unmeasured scores. \emph{Static} ranks probes by Eq.~\eqref{eq:gain} at $S=\varnothing$ without recomputing gains. \emph{No overlap weighting} replaces the overlap attenuation by one but preserves the minimum co-observation rule and retunes diagonal shrinkage; it tests the regularization policy rather than one fixed hyperparameter.
+
+\textbf{Prediction controls (same Trace panels).} \emph{Factor} learns task loadings by iterating a rank-truncated SVD on standardized historical scores, holding observed entries fixed, then fits a new model vector by ridge regression on its measured probes. \emph{Neighbors} averages nearby historical models in standardized probe space, penalizes missing probe scores, and uses only neighbors with an observed score on the target. It can represent nonlinear relationships. Each uses validation-selected complexity on the same folds and probe budgets as Trace. The \emph{median prior} uses no probes. These comparisons separate selection from prediction; they are not a search over all predictor--selector combinations.
+
+\section{Experimental design}
+\label{sec:protocol}
+\paragraph{Snapshots and units.} We use the pinned MTEB results snapshot, the six raw scores in the Open LLM Leaderboard snapshot, and ten HELM Lite v1.13.0 core scenario metrics. MTEB rows are \emph{embedding models}, not generative LLMs; the other boards use generative models. We fit separate predictors. In each MTEB fit fold we retain a common catalog of 72 well-supported English tasks, select a single comparable version per task, and never use the test rows for column or variant selection. Table~\ref{tab:data} reports the parsed and fixed-support cohorts; Appendix~\ref{app:data} gives exact filters, versions and splits. Score loss is in native metric points (100 times a difference of unit-scale scores), not relative percentage improvement.
+
+\begin{table}[t]
+\centering
+\caption{Leaderboard panels. ``Fit obs.'' is the mean fraction of observed fit cells across folds after catalog selection. ``Core'' denotes models contributing at least one replay in which the largest budget was feasible. Models with no eligible replay are not silently imputed for evaluation. Group definitions are proxies for model relatedness.}\label{tab:data}
+\input{paper/generated/data.tex}
+\end{table}
+
+\paragraph{Cold-row, group-disjoint fit and tuning.} Within each dataset, group model rows by namespace (MTEB), recorded base-model connected components (Open), or named model series (HELM). Assign whole groups to five size-balanced bins. For each test bin, the next bin is validation, and the other three are fit. No test scores are used for moments, candidate selection, or tuning. Exact group exclusion is enforced per fold; unofficial derivations across groups can still exist. The thin MTEB stress retains each previously observed fit cell independently with probability 0.35. It leaves the fold assignments, task catalog, validation availability, and all test masks and scores unchanged. This intervention tests thinning of historical labels, not the effect of selecting a different contributor population or replacing MNAR by MCAR.
+
+\paragraph{Fixed-target comparison.} For each fold, partition the catalog at random into three chunks and rotate each chunk through the audit role; repeat with three seeded permutations. An audit chunk $T$ is never eligible to be probed. Among its complement, replay exactly $k$ scores from the row's recorded candidate tasks. Availability on this candidate side is known before selecting (as a replay constraint), but not the values. The scoring side uses only the recorded audit cells; its missingness mask is not provided to the selector. This makes the target \emph{identity} and support identical across methods for a given model, rotation and budget. The main curve keeps only model--rotations where the maximum budget is feasible and at least one audit value is known (the \emph{core}). We also report the \emph{budget-eligible} cohort with only the current budget required. The whole-catalog check instead allows every task to be selected and uses the method's observed unmeasured complement; the number of scored cells per model at fixed $k$ is still matched. It uses the validated covariance parameters without retuning.
+
+\paragraph{Analysis.} Average absolute error within each replay, then across eligible replays of a model, then equally across models. Uniform draws are averaged within replay. The focal contrast is Uniform minus Trace MAE at $k=4$ in the MTEB core; a practical difference is 0.5 points (one tenth of an illustrative five-point target). Fixed-support budget curves use the same model--rotation keys at every $k$; a budget meets tolerance only when its mean and every larger tested mean also meet it. We quantify heterogeneity by the 90th percentile of model-level MAE and the fraction of models at or below five points. For paired contrasts we reweight test groups jointly across methods and budgets using 4,000 cluster bootstrap draws. Percentile ranges are pointwise panel-composition sensitivity, conditional on the fitted folds and task partitions, not full sampling intervals for new corpora. Reweighting changes which observed groups matter, and does not account for overlapping training folds, omitted lineages, or source shift.
+
+\section{Results}
+\label{sec:results}
+\subsection{Informative probes improve fixed-target prediction at small budgets}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{paper/generated/curves.pdf}
+\caption{Error versus number of task runs. Dashed horizontal reference: five points. Fixed-support panels (a), (c), and (d) use the core model--rotations (\rMN, \rON, and \rHN{} models); the budget-eligible MTEB panel (b) includes additional models at small budgets (top axis shows selected counts). Every method predicts the same recorded audit targets within each replay. Lines join tested budgets; they do not interpolate outcomes. See Fig.~\ref{fig:delta} for uncertainty on the selection contrast.}\label{fig:curve}
+\end{figure}
+\begin{table}[t]
+\centering
+\caption{Fixed-target mean MAE (points, lower is better), at $k=4$. Table~\ref{tab:data} gives core model and group counts; MTEB thin has exactly the natural-history test keys. Bold is the lowest unrounded point estimate, not a significance marker. Factor and Neighbors share the Trace probes.}\label{tab:main}
+\input{paper/generated/main.tex}
+\end{table}
+
+Figure~\ref{fig:curve} shows how error and coverage change with budget. At four probes, Trace lowers MTEB core MAE by \numclaim{MTEB-Gain}{results}{0.68}{score points}{MTEB core k=4} points versus Uniform (95\% range \rMLower--\rMUpper), clearing the practical margin under group reweighting. It improves \rMW{} of \rMN{} model-level errors, but worsens \rML. A group-weighted instead of model-weighted mean gives \rEqualGroup{} points; deleting any one group gives \rLeaveMin{} to \rLeaveMax. On the broader cohort at the same budget (\rAvailFour{} models), Trace gets \rExtFour{} points and the gain is \rExtGain{} [\rExtLo, \rExtHi]; the lower endpoint no longer clears the margin. At zero probes the broader cohort covers \rAvailZero{} models; only \rAvailMax{} have usable replays at the largest budget. Low-count entries outside that support are not evidence for or against generalization.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{paper/generated/contrasts.pdf}
+\caption{Benefit of choosing probes, with the same Gaussian predictor. Positive values favor Trace over Uniform on the \rMN{} MTEB core models in \rMG{} namespace groups. Each band is a pointwise 95\% range over paired group reweighting. Only $k=4$ was the focal comparison; other budgets reveal the shape and possible reversals. The dotted reference marks 0.5 points.}\label{fig:delta}
+\end{figure}
+
+At $k=4$, the same-covariance controls show that neither targeting once nor taking high-variance probes captures the whole gain (Table~\ref{tab:main}). Recomputing the target-aware rule improves upon Static by \rMStaticGain{} points [\rMStaticLo, \rMStaticHi]; it improves upon Entropy by \rMEntropyGain{} [\rMEntropyLo, \rMEntropyHi]. However, overlap attenuation is not required for low error: removing it and retuning the diagonal shrinkage lowers MTEB error (the ablation minus Trace is \rMNoOGain{} points [\rMNoOLo, \rMNoOHi]). More generally, the value of selecting over a uniform panel falls as the probe pool is exhausted. On Open LLM it declines from \rOOneGain{} points at $k=1$ to zero at $k=4$: at that budget all four candidates are measured and the rules query identical sets. HELM shows a \rHGain{} point gain at $k=4$ [\rHLower, \rHUpper], with less improvement at the maximum budget; this is not universality across budgets or tasks.
+
+\subsection{Historical support and predictor choice limit what selection alone delivers}
+Retaining roughly one in three historical scores lowers MTEB fit density from \rMDensity\% to \rSDensity\%. At $k=4$, Trace degrades by \rStressTraceDelta{} points [\rStressTraceLo, \rStressTraceHi] on exactly the same model--rotations. It still beats Uniform by \rSGain{} [\rSLower, \rSUpper], but at $k=24$ the sign reverses: Uniform minus Trace is \rSLastGain{} [\rSLastLo, \rSLastHi] (Fig.~\ref{fig:delta}). This is a controlled loss of historical labels, not a claim that these archives' natural missingness acts randomly. Large fitted reductions need not be real reductions when task relationships are weakly estimated.
+
+A better query policy does not settle which predictor to use. At $k=4$, Neighbors using Trace's probes has the lowest MAE on each natural board in Table~\ref{tab:main}; Factor has the lowest error under thinning. On Open LLM, Neighbors lowers the error from \rOTrace{} to \rOKnn{} points without measuring any additional scores. On thin MTEB, Factor lowers the error from \rSTrace{} to \rSFactor{} points. The comparison does not require selecting each predictor's preferred panel, so it shows room for improvement from changing the mapping from observed to unknown scores alone. At higher budgets the ranking need not persist: on the natural MTEB core Trace overtakes Neighbors at the higher tested budgets. Detailed paired contrasts are in Table~\ref{tab:pair} and the accompanying result files.
+
+\subsection{How many probes are enough?}
+\begin{table}[t]
+\centering
+\caption{First sustained budget for a mean-error tolerance on each fixed-support board. Dashes mean no tested budget stays below the specified tolerance. Q90 is the 90th percentile of model MAEs, and the last column is the share of models individually at or below five points at $k=4$. Model counts are in Table~\ref{tab:data}.}\label{tab:needed}
+\input{paper/generated/needed.tex}
+\end{table}
+At five points of mean MAE, the empirical MTEB core answer is \rMKFive{} whole probes for Trace, versus \rMUniformKFive{} for Uniform and fewer for Neighbors (Table~\ref{tab:needed}). Requiring the sustained threshold in 97.5\% of group reweightings would move Trace to \rMKFiveStrong{}; this sensitivity is not a calibrated guarantee. Under thinning the threshold is not reached even at \rSMax{} probes. On fixed audit tasks in HELM Lite it is not reached even at \rHMax, whereas on Open LLM, Trace first reaches it with \rOKFive{} probe. These conclusions depend on the loss threshold: at three points none of the three policies shown in Table~\ref{tab:needed} reaches a sustained crossing on the fixed-audit boards. Even at $k=4$, only \rMGood{} of \rMN{} MTEB core models are within five points in mean absolute audit error, and the 90th-percentile error is \rMTail{} points. A budget that is adequate for average forecasting need not be adequate for decisions about the tails.
+
+\subsection{Completing the scorecard is a different test}
+\begin{table}[t]
+\centering
+\caption{Whole-catalog completion at $k=4$: the MAEs and paired Uniform-minus-Trace gain are for each method's own observed unmeasured cells. The final column is the pointwise group-reweighting range for the gain. A different count and different task identities from the fixed-audit comparison are intended.}\label{tab:complement}
+\input{paper/generated/complement.tex}
+\end{table}
+When any task may be measured, Trace outperforms Uniform on the method-specific remaining entries of all three boards at $k=4$ (Table~\ref{tab:complement}). On Open LLM the operational gain is \rOCompGain{} points, even though there is no room for selection in the fixed-target design at this budget. In whole-catalog completion the designer can choose any four of six tasks and leave only two tasks to predict; it can prefer to directly measure tasks it would predict poorly. The two results therefore coexist: the end-to-end scorecard comparison captures a useful acquisition-and-prediction policy, not a gain in predicting the same two benchmarks. As a deployment heuristic, optimize the trace over the full catalog for scorecard completion, or over a predeclared protected set if the specific predictions matter.
+
+\subsection{Checking the variance objective}
+On Open LLM we enumerate every feasible panel on the matched audit rotations. Greedy's largest plug-in objective gap is \rExactMax\% of prior trace risk (Table~\ref{tab:exact}), and it is trivially optimal when only one probe is allowed or all candidates are included. This measures accuracy in optimizing the \emph{fitted} objective, not accuracy of the objective as a proxy for test error. Comparing the fitted square root of mean variance with the square root of observed \emph{unclipped} mean squared error on the same audited cells, MTEB at $k=4$ gives \rMRootPred{} versus \rMRootObs{} points; thin MTEB gives \rSRootPred{} versus \rSRootObs. The fitted variance orders choices but should not be read as calibrated uncertainty or used alone to decide a budget; Fig.~\ref{fig:calib} shows the natural-history curves.
+
+\FloatBarrier
+\section{Discussion and limitations}
+\label{sec:limits}
+The practical lesson is to validate the panel and the predictor together on unseen groups, then choose $k$ against a tolerance appropriate to the use. An acceptable mean error can coexist with high tail errors. Report which scores were measured and which were inferred, and keep direct runs for high-stakes outcomes or out-of-support models. Unmarked inferred scores could conceal regressions, privilege over-represented families or tasks, or invite gaming against a known panel.
+
+There are limits to what this replay identifies. Missing archival scores are not future ground truth: two populations can have identical recorded values and differ arbitrarily in the unrecorded cells. Replays condition on candidate availability, whereas a live evaluator can attempt unrecorded tasks and may encounter failures or unknown compatibility. The wider MTEB curve improves coverage of sparse rows but not of missing audit labels. The English catalog is intentionally limited to commonly co-measured tasks; it excludes much of multilingual MTEB. The generative panels are narrow, historical and scored with different processes. Namespace, family-name and recorded base-model links do not capture all common ancestry, temporal drift, or overlap in evaluation data and model pretraining. We do not claim that model groups or task versions have independent latent skills. Each measured task costs one unit; heterogeneous evaluation costs, latency, item subsampling, adaptive panels and true prospective measurements remain open. The pointwise group ranges are conditional sensitivity summaries and do not measure those uncertainties.
+
+\section{Conclusion}
+A budgeted evaluator can do better than drawing benchmarks uniformly when past scores reveal informative probes. On MTEB the benefit survives thinning at four probes but reverses under that stress at the largest budget. Error floors and changes in the best predictor argue against a universal $k$. Evaluation should report both accuracy on matched targets and the operational completion objective.
+\label{pages:last}
+\clearpage
+\label{pages:back}
+\bibliographystyle{plainnat}
+\bibliography{paper/references}
+\clearpage
+\appendix
+\input{paper/appendix.tex}
+\clearpage
+\input{paper/checklist.tex}
+\end{document}

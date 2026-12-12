@@ -1,0 +1,1 @@
+Tab A5 proposed caption (helm_mmlu): Mean error divided by the history floor F_hist = 0.122 (z units squared) for every selection x inference arm, family-held-out, random 20% targets, with 95% family-clustered bootstrap CIs; random selection is the mean over 10 draws. At k = pool size all selections coincide.

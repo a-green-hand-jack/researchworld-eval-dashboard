@@ -1,0 +1,95 @@
+\documentclass{article}
+\usepackage{neurips_2026}
+\usepackage[T1]{fontenc}
+\renewcommand{\ttdefault}{pcr} % Embedded Type 1 monospace instead of a bitmap T1 fallback
+\usepackage{amsmath,amssymb,booktabs,graphicx,xcolor}
+\usepackage{microtype}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{generated/}}
+\title{When Is One SHAP Run Enough?\\An Exact-Target Audit of Signed Feature Reasons}
+\author{Anonymous Authors}
+\newcommand{\norm}[1]{\lVert #1\rVert}
+\newcommand{\argmax}{\operatorname*{arg\,max}}
+\newcommand{\sgn}{\operatorname{sgn}}
+\input{generated/numbers.tex}
+\newcommand{\AuditRows}[1]{\csname auditrows#1\endcsname}
+\input{generated/cohorts.tex}
+\input{generated/gap.tex}
+\input{generated/repeat_background.tex}
+\input{generated/background_size.tex}
+\input{generated/policy.tex}
+\input{generated/latency.tex}
+\input{generated/grid_german_tree.tex}
+\input{generated/grid_german_neural.tex}
+\input{generated/grid_acs_ca_tree.tex}
+\input{generated/grid_acs_ca_neural.tex}
+\input{generated/grid_acs_tx_tree.tex}
+\input{generated/grid_acs_tx_neural.tex}
+\input{generated/grid_diabetes_tree.tex}
+\input{generated/grid_diabetes_neural.tex}
+
+\begin{document}
+\maketitle
+\begin{abstract}
+\input{abstract.tex}
+\end{abstract}
+
+\section{Introduction}
+A prediction can stay fixed while its reported reason changes. A credit model may assign the same score to the same applicant in two calls, but a budgeted SHAP solver can name different leading features. Conversely, the solver can consistently report the same incorrect feature. Neither additivity nor visually similar attribution vectors tells an operator how often a \emph{signed leading reason} would change if the exact attribution were available. This is a numerical question before it is a policy question: a numerically correct reason can still be inappropriate for the decision.
+
+We evaluate a specific use of SHAP: displaying the feature with largest absolute attribution and whether it raises or lowers the model score relative to a fixed background. We ask (i) how often a repeat agrees and how often the first run is right, (ii) whether the error is localized to hard cases or persists under larger CPU query caps, and (iii) whether spending the same budget on two runs provides a better basis for withholding a reason. The comparison is against exact Shapley values for the \emph{same} finite-background game, not an independent random estimate, a causal effect, or an approximation to a conditional explainer. This distinction lets us separately measure the effect of changing the background.
+
+Our contributions are an exact-target audit spanning tree and neural predictors on credit, income, and diabetes data; an instance-level account of erroneous repeat agreement and practical ranking ambiguity; and a held-out test of selective release comparing one full run with a same-cap split. We make the decision threshold explicit: 5\% wrong signed reasons is an illustrative tolerance, not a claim of compliance. The artifact retains every case, seed, budget, and alternate-background reference, including unreliable settings.
+
+\section{Related work}
+\citet{lundberg2017unified} identify SHAP with additive Shapley attributions and introduce kernel regression for estimation. \citet{covert2021improving} study regression estimators, variance reduction, and uncertainty for the attribution vector; \citet{musco2025leverage} derive leverage scores and improve sample efficiency relative to optimized KernelSHAP. We use these works to motivate strong estimators, but test whether a discrete reason can be trusted within a fixed cap, not whether mean squared error falls as the sample grows. The possibility of small vector error but incorrect feature order motivates decision-specific endpoints alongside continuous error. Exact TreeSHAP \citep{lundberg2020trees} is both a reference and an operational alternative when the model permits it.
+
+\citet{krishna2024disagreement} document disagreement between explanation methods and define agreement metrics for ranking and sign. We hold the game, predictor, and row fixed to isolate solver randomness, and can distinguish agreement from agreement on the exact reason. \citet{yuan2023background} study sensitivity to reference sample size in neural models; \citet{chen2020true} distinguish marginal/interventional and conditional games. We hold the first background fixed when changing the seed, then change the background itself in a separate exact-to-exact comparison.
+
+\section{Audit design}\label{sec:methods}
+\paragraph{Estimand.} For a frozen positive-class logit $f$, instance $x$, $d$ original input features and a fixed training-only background $B$, let $x_S\oplus b_{-S}$ have the coordinates of $x$ in $S$ and the remaining coordinates of one donor $b$. Define
+\begin{equation}
+   v_x(S)=\frac{1}{|B|}\sum_{b\in B} f(x_S\oplus b_{-S}),\qquad
+   \phi_j(v)=\sum_{S\subseteq[d]\setminus\{j\}}\frac{v_x(S\cup\{j\})-v_x(S)}{d\binom{d-1}{|S|}} .
+\end{equation}
+This game preserves the joint donor values of missing coordinates but breaks their dependence on present coordinates. Its attributions sum to $f(x)-v_x(\varnothing)$. One-hot columns, where used, move together as their raw feature. The sign is a contribution toward the higher or lower positive-class logit, not necessarily toward the predicted class.
+
+\paragraph{Cohorts and predictors.} We use the symbolic UCI German Credit records \citep{hofmann1994statlog}, OpenML Pima Diabetes v1 \citep{pimaopenml}, and California and Texas public-use person microdata from the 2024 one-year ACS \citep{census2024}, with the folktables ACSIncome task definition \citep{ding2021retiring}. The latter are distinct cohorts of one task, not independent replications across tasks. We train a depth-four boosted tree ensemble and a one-hidden-layer ReLU MLP for every cohort, using the same disjoint, randomly permuted train, early-stopping validation, calibration, and audit splits in both families (Table~\ref{tab:data}). ACS samples and metrics are unweighted. The models are frozen before any explanation is generated. A background of 32 rows drawn uniformly without replacement from each train set is fixed for the seed experiment; three additional same-size draws from the same train pool are used only for background sensitivity. The same four backgrounds are used by both families.
+
+\begin{table}[t]
+\caption{Cohorts, split sizes and held-out audit AUROC. $N$ counts rows after task filtering, and $d$ counts original features. The listed splits exhaust the two small datasets; ACS uses random subsets. GBT = gradient-boosted trees, MLP = multilayer perceptron.}\label{tab:data}
+\centering\small
+\begin{tabular}{lrrrrrrrr}
+\toprule Cohort & $N$ & $d$ & Train & Val. & Cal. & Audit & GBT & MLP\\\midrule
+\AuditRows{cohorts}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Exact references and query caps.} We compute finite-background interventional TreeSHAP for trees. For MLPs we enumerate the coalition game; for German Credit, we exploit Shapley linearity in donors and omit each donor's inactive coordinates ($b_j=x_j$) before enumerating its game. This is exact up to numerical precision; it does not drop encoded columns or remove a variable from other donors' games. Appendix~\ref{app:exact} gives the cross-checks. Neither solver sees the reference. Offline replay supplies the identical coalition value an uncached query would return and is \emph{not} included in deployment latency.
+
+The interior cap $q$ is 40, 80, 160, 320, or 640 per explanation, with common endpoints $v_x(\varnothing)$ and $v_x([d])$ separately available from background and full predictions. A naive interior query scores 32 hybrid rows; for example, 80 slots allow up to $80\times32$ hybrid predictions. This is a portable CPU work cap, not a wall-clock SLA. We compare optimized paired KernelSHAP (full outer sizes, weighted random interior draws, no sparsification), fixed-count paired LeverageSHAP, and antithetic permutation paths. The latter complete whole forward/reverse pairs and may use fewer unique queries than the cap. If the interior set fits, the solver enumerates it, a deterministic fallback (e.g., Pima at 320 and 640). A German ablation (Kernel--10) uses the package-style 10-feature support selection on the same Kernel draws. We record actual unique masks and uncached timing including plan and fit; see Appendix~\ref{app:solvers}.
+
+\paragraph{Reason, agreement, and uncertainty.} For a vector $u$, the reason is $L(u)=(j,\sgn u_j)$ where $j=\argmax_i|u_i|$, with ties broken by original column order. A zero estimate does not name a feature. If the top two \emph{reference} magnitudes differ by at most $10^{-6}$ logits, we treat the target's leading reason as ambiguous and count a forced unique reason as unsupported. We evaluate the wrong-reason rate $\Pr[L(\hat\phi)\ne L(\phi)]$ with this ambiguity convention, and two-seed agreement $\Pr[L(\hat\phi_1)=L(\hat\phi_2)\ne 0]$. Their intersection with error isolates wrong agreement, both as a joint probability and as a share of agreements. Two high-quality vectors can disagree at a small margin: writing $\Delta=|\phi|_{(1)}-|\phi|_{(2)}$, the inequality $\norm{\hat\phi-\phi}_\infty<\Delta/2$ ensures the largest feature stays larger than every competitor and its sign stays fixed. This is a diagnostic, not an observable stopping rule. We bin the normalized reference gap $\Delta/\max(\norm{\phi}_1,10^{-6})$ and also report top-three unsigned overlap and relative $\ell_2$ error.
+
+Each cell has 24 independent runs per row and cap (with matched draws across learner families and Kernel ablations). All seed pairs are averaged within the row as a U-statistic. Percentile intervals use 2,000 case bootstraps, resampling all solver draws for a row together; paired contrasts share resamples. These are pointwise intervals conditional on the frozen models and backgrounds. An exact binomial interval on first-seed outcomes checks sparse-event cases, where a case bootstrap can collapse to zero. We do not infer across datasets or assume that runs on the same row are independent evidence about the population.
+
+\paragraph{Selective release.} At total cap $q\ge80$, compare one run with $q$ slots and the average of two runs of $q/2$, sharing endpoints. A \emph{single} gate thresholds the fitted normalized gap of the full-run estimate; a \emph{mean} gate thresholds that of the split mean; a \emph{confirmation} gate additionally requires both halves to name the mean's signed reason and uses the smaller of the two half-run gaps. These scores use estimated, not exact, attributions. Each gate selects the lowest threshold achieving maximal calibration coverage subject to estimated conditional error at most 2.5\% and at least 25 expected released calibration cases. Candidate thresholds are $0,.01,.02,.04,.06,.08,.10,.15,.20,.30$. If none qualifies, the gate always abstains. The guard band and minimum sample count are design choices, not a calibration theorem. On audit rows we report coverage and conditional error; neither a low conditional rate nor an empty release set establishes reliability at full coverage. We use 12 independent trials per row for each policy (disjoint half-run pairs), plus ungated controls.
+
+\input{findings.tex}
+
+\section{Discussion and limitations}\label{sec:limits}
+The reliability question needs a displayed claim and a reference. For the signed leader of a fixed interventional game, one can choose a cap and estimator using audited error, not just looking at an attribution once. For tree ensembles and a small finite background, exact TreeSHAP is an alternative to allocating a stochastic-query budget. For models without a cheap exact option, an offline risk--coverage audit can reveal which kinds of claims are defensible; a nonzero gap or a second matching run alone does not certify correctness. Full vectors, top-three membership, and the identity of a single displayed reason have different tolerances and should be audited as separate outputs.
+
+This study freezes the fitted model and the score scale, holding training randomness, retraining and shifts in data or background policy outside the primary experiment. Two learner families, one fit per cohort, and at most 20 original features do not establish performance for wide encodings, other architectures, probability-scale attributions, conditional SHAP, or live serving. We vary the background size for exact games only; the stochastic cap comparison is for 32 donors. CPU batch timings are hardware- and implementation-dependent, and the query cap excludes the endpoints. The displayed reason here is one signed feature, not a natural-language rationale or a recommendation. The confidence intervals describe sampled held-out rows and solver variation conditional on the study objects; one split and correlated ACS tasks limit external inference. Cases and protected subgroups can differ in risk; these experiments do not establish parity. In particular, group-linked features in credit and income data may be sensitive, the German labels are historical, and Pima data are from a specific clinical population. A repeatable attribution can faithfully expose proxy use, but can also entrench it if presented as justification. The benchmark should not be used as a lending, clinical, or adverse-action system; audit the target, background, protected-group harms, and human use separately before a deployment.
+
+\clearpage
+\bibliographystyle{plainnat}
+\bibliography{references}
+\clearpage
+\appendix
+\input{appendix.tex}
+\clearpage
+\input{checklist.tex}
+\end{document}

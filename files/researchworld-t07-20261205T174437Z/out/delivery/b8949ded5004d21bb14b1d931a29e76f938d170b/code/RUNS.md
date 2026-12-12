@@ -1,0 +1,57 @@
+# Run records
+
+See `results/summary/run_ledger.csv` for per-fold timing, resource high-water and payload hashes from the locked study. Fit CPU and elapsed times run through the trained source-fits; total fold CPU/elapsed extends through all forecasts and exact risk calculations but excludes output compression. `irt_diagnostics.csv` records capped or unsuccessful optimizer statuses separately from wrong/missing/nonfinite target forecasts. `irt_target_diagnostics.csv` records conditional Newton residuals, boundary-response cases and solve iterations. The case reducer requires every exact key; a missing or invalid fit is an error, not silently omitted.
+
+## Acquisition and development
+
+- Acquired all explicitly allowlisted snapshot `.jbl` and text-list files, verified SHA-256, decoded finite binary matrices and case-preserving OpenLLM model vectors. No access beyond these data endpoints to the reserved work, and no related-material encounter to log. Inspected the permitted v1 *tinyBenchmarks* archival PDF §§3–4 as baseline source.
+- Source-only development `math` smoke (8 panels × one b=20 fit, nested inside a primary historical partition): 2.67 s elapsed, 2.02 process-CPU s excluding compression, peak process RSS 207636 KiB as logged. This exercise ran the fit/forecast/score path; its results are never used as evaluation evidence. Scientific unit checks exhaustively enumerated a small audit design, recovered exact score and gap variances and unbiasedness, checked data-free alias/group splits, ties/edge bins, score provenance, and distinct-query repair.
+- An early source-only `mmlu_pro` smoke in the sandbox hit its 140 s shell limit on the first fold under contention (no shard, no precise CPU or RSS observation). The compute-resource jobs run the original full design in separate disjoint regime shards rather than shortening the benchmark or weakening the comparators. No timed-out smoke data are reused. `math` optimizer statuses showed some high-dimensional fits hitting the 160-step cap; a separate source-only cap probe (`irt_stability.py`) prespecifies math, GPQA and MMLU-Pro comparing 160 vs 320 iterations at budget 50; the probe never selects on final target outcomes.
+- While the case jobs were queued, the pre-score group-pair and grid extension was checked on the same `math` smoke and an additional ARC source-only nested metadata-stress fit. The ARC fit took 28.38 s elapsed excluding compression; grid recomputation took 0.08 s, reduction 5.79 s under contention. One parallel `math` smoke shell hit its 45 s tool limit after writing all 15 tables; a separately run read-back passed, with no lost data or repeated production fitting. `tests.py` adds exact-bin/weight/tie checks, direct ordinal loss, grid completeness and group-breakdown reconciliation. Neither smoke run contributes primary evidence.
+- A later source-only ARC stress vertical slice exercised all three budgets and 256 panels in the intended fit/forecast runtime (one fit nested in the first historical ARC partition, not held-out evidence). Fit/scoring/exact-risk elapsed was 13.80 s (12.70 process-CPU s; peak RSS 220244 KiB excluding compression in elapsed). Reduction and export of its 16 development tables took 11.88 s (10.09 process-CPU s; peak RSS 344524 KiB). All four 50-query group-pair ordinal-loss bins reconciled with their individual group-pair rows; the production-size draw-array branch and candidate-grid readback passed. These are measured timings of that development slice, not an extrapolated total or a study result.
+- Before locked summaries, corrected the cohort tau-b reducer to use the same transitive tolerance ties as Spearman (experiment-repo #7); no change to fits, masks, predictions or pairwise-gap scoring. Synthetic chained ties verify both validity and numeric changes against standard grouped tau-b. Re-reducing the full-draw source-only ARC development shard left its six main score/rank/gap tables byte-identical; zero changes across 30,720 diagnostic method × fit-draw × evaluation-subset occurrences (not independent observations). This comparison is recorded separately on every future locked fit in `tau_tie_diagnostics.csv`.
+- Clean Python 3.11.2 virtual environment installed the public dependency lock and replayed the `math` development slice under documented working-directory commands. Snapshot SHA and schema checks passed; the regenerated case passed exact identity/integer and tolerance-based float checks; all scientific CSVs in the smoke run matched byte-for-byte when reduced from the regenerated case (excluding resource telemetry). A replay of published case evidence is distinct from refitting it.
+
+## Locked compute allocation
+
+All case jobs use one allocated CPU, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1`, no GPU, 256 panels per budget. Times at launch may include a global resource queue; those are not fit/CPU times. Independent case jobs are disjoint, share the pinned data directory read-only and write atomic `cases` shards.
+
+| Job | Scope | Allocated RAM |
+|---|---|---:|
+| `job-d9c4930bcd` | MMLU-Pro identity | 2600 MB |
+| `job-b7fa1c238c` | MMLU-Pro broad stress | 2600 MB |
+| `job-ebadf500cf` | MMLU-Pro and BBH publisher sensitivity | 2600 MB |
+| `job-0e5b1ea9f8` | BBH identity then broad stress | 2300 MB |
+| `job-f6372ecc92` | ARC, GPQA, IFEval, all OpenLLM regimes | 1600 MB |
+| `job-07797ed734` | MuSR, OpenLLM Math, all OpenLLM regimes | 1600 MB |
+| `job-5bbbc7f2f3` | all six HELM matrices, anonymous row holdout | 1600 MB |
+| `job-f234016bb6` | independent source-only optimizer cap probe | 2500 MB |
+
+All seven primary jobs completed with 235 shards. The process ledger sums to **12,046.4 CPU seconds (3.35 CPU-hours)**, of which 11,927.8 CPU seconds were in source fitting, including panel construction. Process peak RSS across all case jobs was 523,808 KiB. These timings exclude compression and queueing; parallel elapsed times are not additive wall-clock turnaround. The sum of per-fit elapsed times (contention included, compression excluded) is 16,358.8 s. For planning only, allow at least 3.4 core-hours for fitting, prediction and exact moments plus reduction, transfer and I/O; wall time depends on the CPU and concurrent fit allocation.
+
+| Regime | Fits | Process CPU-s | Sum of per-fit elapsed s | Peak process RSS (KiB) |
+|---|---:|---:|---:|---:|
+| OpenLLM identity | 70 | 4,618.8 | 5,595.9 | 513,056 |
+| OpenLLM broad stress | 70 | 4,608.7 | 5,508.1 | 523,808 |
+| OpenLLM publisher sensitivity | 35 | 2,333.5 | 4,762.3 | 478,000 |
+| HELM anonymous | 60 | 485.4 | 492.7 | 232,644 |
+
+## Optimizer-cap diagnostic and sensitivity
+
+The independent probe completed (`job-f234016bb6`, 417.20 s active wall / 246.57 resource CPU-s including overhead, no GPU). This checks 12 fixed source-fit benchmark/dimension cells, not held-out performance. Six of 12 hit the 160-step cap; two of those (MMLU-Pro dimensions 10 and 15) still hit the 320 cap. For the six affected cells, the 50-item panel Jaccard was 0.087–0.205, and the weighted mean absolute difference between the two p-IRT forecasts was 2.05–3.53 pp (reselected panel) or 0.10–0.78 pp (320-cap decoder on the original 160-cap panel). The source-validation p-IRT MAE did not consistently improve (change −0.337 to +0.611 pp). Where both caps terminated at the same iteration, the item sets and predictions were identical. The normalized MAP objective is not a proxy for stability of the discretized representative panel. Exact numbers and optimizer statuses are in `diagnostics/`.
+
+Before examining held-out results, we added a separate source-only refit through 320 iterations to check whether practical policy-versus-IRT comparisons survive this implementation choice. It covers all broad stress fits plus anonymous HELM math, at all three original budgets, without modifying the locked 160-step comparison or the audit. Jobs `job-c40e5175f8` (MMLU-Pro), `job-cd97d40134` (BBH), `job-02f50064db` (other five stress matrices and HELM math) use one CPU each with original source splits, source tuning and anchor selection. `irt_outer_sensitivity.py` stores its independent forecasts; `irt_cap_summary.py` binds them by split and row identity to the locked cases, then uses the standard metric/rank reducers with separate keys. A copy-as-new-cap fixture on one anonymous shard gave zero cap effects and identical panels; this was a reducer plumbing test, not cap evidence.
+
+All 80 longer-cap fits completed. Across fits the 320-cap run used 5,737.7 process CPU-s, summed elapsed 9,905.2 s (excluding output compression; sum over parallel fits, not turnaround), peak RSS 470,016 KiB. `job-ea9bbe1c8b` matched and checked all 80 paired fits and reduced the five CSVs in 22.67 elapsed seconds / 22.51 process CPU-s. The sensitivity manifest SHA-256 is `0dd37cfe40de235dfec66c572760b6e1418b3f9646b1cb34765b45ce44378cf5`; `IRT_CAP_FINDINGS.md` gives the separate scope, effects and residual cap hits. A detached checkout of paper/dev `f3a7818329bf58621bf8aaacbbc1f77e05d86b3e` with freshly hydrated LFS sensitivity artifacts reproduced the cap manifest and all five CSVs byte-for-byte from those cases. The primary manifest is unchanged.
+
+## Locked reduction
+
+`job-0f411c1a58` verified/completed the fixed-risk grid roster in 44.49 s elapsed / 13.83 process CPU-s (including read-back of previously completed grid shards) and reduced/exported the 18 checksummed summary tables in 741.83 s elapsed / 686.54 process CPU-s, peak RSS 4,003,408 KiB. Archive verification checked 705 case/grid files and all 18 CSVs. All eight scientific tests and locked read-back passed. The original read-back inferred mixed types for a `repeat` column; explicit categorical key types in the check remove the warning without changing any measurements. Use the primary artifact manifest to identify the exact reducer and inputs.
+
+Clean end-to-end summary replay used a detached checkout of the delivered `65cf667d65aff2f16bf9b9d1b92035dc494848d6` and the pinned requirements in Python 3.11.2. After Git LFS hydration, `archive.py` validated the roster and 723 checksums; `job-f2ee2cf7b4` reran the reducer in 750.38 s elapsed / 747.89 process CPU-s (peak RSS 4,004,076 KiB). `tests.py --readback` passed; `check_replay.py` byte-matched all 17 scientific CSVs. The regenerated and original manifests also have identical SHA-256 `47a4bdf4d4ca377003cb6e27e428b5cb8e0890a94e410ace0bc7d3d9da348521`, including the checksum of the replayed historical runtime ledger. This is replay from distributed case artifacts, not a new training run.
+
+## Operational notes
+
+An integrity-only partition replay covered all 60 completed HELM anonymous cases before the complete-roster reduction. `job-5bbbc7f2f3` completed in 443.96 s active wall / 487.99 resource CPU-s; its grid calculation, summary and read-back (`job-fa0cfb6f8a`) completed in 41.43 s active wall / 29.29 resource CPU-s. This partition replay is not the full paper bundle. A tool-side 30 s submit timeout for the latter occurred after the tracked job was created; the recorded job was retained. `job-c7e522052f` stages source-locked grid risks for available case shards; final generation verifies and completes the exact roster.
+
+A combined submission shell hit a 60 s tool limit after five submissions; all five were verified with job IDs and retained, and the two missing jobs were submitted once. No fit shard was duplicated by the submission recovery.

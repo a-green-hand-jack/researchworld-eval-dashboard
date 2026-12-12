@@ -1,0 +1,159 @@
+\section{Methods}
+\label{sec:methods}
+
+\paragraph{Benchmarks and scores.}
+We use UCI Statlog German Credit \citep{hofmann1994statlog} and an
+ACSIncome-style task \citep{ding2021retiring} on the 2024 California
+one-year American Community Survey Public Use Microdata Sample. The positive
+classes are bad credit and personal income exceeding \$50,000, respectively.
+On both benchmarks we explain a random forest's positive-class probability
+and a gradient-boosted tree ensemble's raw margin. On ACS we also explain
+the pre-sigmoid score of a multilayer perceptron (MLP). Calibration and test
+use disjoint covariate groups for German Credit and one eligible person
+sampled per held-out PUMS \texttt{SERIALNO} group for ACS. The ACS target
+weights eligible groups equally, not California residents. Table~\ref{tab:setup}
+summarizes the fits, cohorts, test predictive performance and middle-cap
+cost. Appendix~\ref{app:design} details preprocessing and model settings.
+
+\begin{table}[tbp]
+  \centering
+  \caption{Evaluation cohorts, held-out prediction metrics, and middle-cap
+  paired-permutation cost. Latency is uncached CPU wall time on 32 test
+  cases per fit, including split-half and margin scores but not membership
+  verification, imports or model fitting. Rows are actual median predictor
+  rows; booked masks are a cap, not a latency match.}
+  \label{tab:setup}
+  \input{figures/main/setup_cost.tex}
+\end{table}
+
+\paragraph{The explanation target.}
+For a fitted classifier score $f$, an instance $x$ with $d$ original fields,
+and a fixed background $B$ of 32 records drawn from the training split, let
+\[
+ v_x(S)=\frac{1}{|B|}\sum_{b\in B}f(x_S,b_{-S}).
+\]
+Masking replaces all absent fields with values from the \emph{same}
+background row. Each original field is one player. We estimate the Shapley
+vector $\phi^*$ of this game with an identity link on the chosen score. A
+positive attribution raises the modeled positive-class score relative to
+the game baseline; it need not support the predicted class. The score,
+fitted model and background stay fixed when sampling seeds change.
+
+Write $R(\phi)$ for the set of the three largest-magnitude fields and their
+signs, ignoring within-set order. We compare the computed float64
+magnitudes without rounding, break ties by original field index, and treat
+zero as a distinct sign. Exact signed-set recovery means emitting
+$R(\phi^*)$, irrespective of the overall vector error. For a
+reference vector whose third and fourth absolute magnitudes are $a^*_3$ and
+$a^*_4$, define its signed-set margin as
+\[
+ m^*=\min\{(a^*_3-a^*_4)/2,\,a^*_3\}.
+\]
+If $\lVert\widehat\phi-\phi^*\rVert_\infty<m^*$, the two sets coincide:
+no selected coordinate crosses zero, and no outsider can overtake a selected
+coordinate. The converse is not required. We use this bound to interpret
+errors, not to select displays: the exact margin depends on the answer that
+would be unavailable to a gate in prediction-only use.
+
+\paragraph{Exact reference.}
+For the two additive tree scores we sum leaf contributions using grouped
+field constraints; for the ACS MLP we enumerate the full game. On
+development cases outside the background we compared individual tree
+attributions with exhaustive coalition enumeration (full ACS games and
+restricted German Credit games) and checked score reconstruction. Local
+accuracy alone would not verify the coordinates. Appendix~\ref{app:tree-reference}
+gives the derivation and validation conditions.
+
+\paragraph{Estimators and booked caps.}
+A permutation path visits the coalitions obtained by adding fields one at a
+time; successive score differences give its attribution vector. We average
+each path with its reverse and pool $P\in\{2,8,24\}$ independent antithetic
+pairs. Two pairs are the smallest cap that allows an equal split with one
+pair per half. Eight pairs give four per half and define the development
+CPU timing tier; 24 pairs test what tripling the middle path budget buys.
+The development timing checks supported running the full grid on CPU
+(Appendix~\ref{app:design}).
+The booked cap $Q=2+2(d-1)P$ counts both shared endpoints once. Under
+the same cap we run the SHAP package's KernelExplainer (0.48.0, with
+regularization disabled), a separate unregularized Shapley-kernel regression,
+and fixed-quota LeverageSHAP. The cap limits booked coalition masks, not
+necessarily distinct masks, actual predictor rows or latency.
+
+\paragraph{Gates at the same cap.}
+In the shared-draw comparison, every gate either displays the \emph{same}
+pooled signed set or withholds it; the prediction itself is unchanged.
+Split-half agreement checks whether the two half-sample sets and the pooled
+set agree. The contrast gate instead uses all
+the draws to assess how far the pooled signed set is from changing. For a
+selected field $i$ with pooled sign $s_i$ and every outsider $j$, it forms the
+linear contrasts $s_i\phi_i$ and $s_i\phi_i\pm\phi_j$ on each pair vector.
+These contrasts respectively check direction and dominance in magnitude. The
+score is the smallest ratio of contrast mean to its standard error. We
+compute each standard error across \emph{pairs} and floor it at $10^{-12}$
+in score units. It is a ranking
+score, not a confidence bound. We compare against the pooled margin
+$\min\{(\widehat a_3-\widehat a_4)/2,\widehat a_3\}$, both unscaled and divided
+by the largest coordinate standard error, and against calibration-matched
+random abstention. We also adapt the fixed-sample membership check of
+\citet{goldwasser2025significance} to the shared draws and pooled candidate.
+That check targets absolute-magnitude membership, not sign
+(Appendix~\ref{app:design}).
+
+\paragraph{What two full runs tell us.}
+The repeat diagnostic is separate from a split within one cap. For each case
+we estimate the probabilities $A_x$ that two independent full-cap attempts
+both emit and agree, and $W_x$ that they do so on a wrong reason. We report
+$\mathbb E_x[A_x]$ and the fraction of agreements that are wrong,
+$\mathbb E_x[W_x]/\mathbb E_x[A_x]$. The ratio weights cases by how often they
+actually agree; averaging within-case conditional risks would answer a
+different question and leave out cases with no agreements. Two full attempts
+book $2Q$ masks (or $2Q-2$ if both endpoints are shared), unlike the single
+cap used for split-half agreement. We use four of sixteen repetitions to
+form the modal reference and the remaining twelve for evaluation. Among
+sets tied for the most votes, we choose the lexicographically first, with
+each set represented by its field-index-sorted (field, sign) pairs.
+We score the same evaluation runs against the exact signed set and that
+modal set. A case with no modal set is omitted only from this paired
+comparison, not from the exact-reference audit.
+
+\paragraph{Policy evaluation.}
+Every attempt is a correct display, a wrong display, or a non-emission.
+Coverage is the sum of the first two probabilities; display risk is the
+wrong-display probability divided by coverage, and is undefined at zero
+coverage. Even an always-display policy can have non-emissions if the
+estimator fails. Its one-shot failure rate (wrong display or non-emission)
+is then distinct from its display risk.
+
+Thresholds are set on a separate calibration cohort. For comparison with
+split-half agreement, the contrast gate targets split-half's calibration
+coverage. On test, we call its risk lower at comparable coverage only if
+the paired interval for contrast-minus-split-half risk is entirely below
+zero and the paired coverage-difference interval lies within $\pm5$
+percentage points. A second contrast-gate threshold targets 65\% calibration
+coverage for the separate
+risk-and-coverage criterion below. We do not choose either threshold from
+the test risk--coverage curves.
+
+\paragraph{Independent units.}
+For repeated-seed summaries we average outcome indicators over runs within
+a case, then give each case equal weight. Conditional risks are ratios of
+these cohort-level estimates. Paired 95\% intervals resample whole cases,
+preserving all runs and policies within a case. The binomial decisions use a
+single predetermined evaluation replicate per case, treating the case and
+its fresh seed as one independent draw. Their interpretation is repeated
+sampling from the benchmark case distribution conditional on the fitted
+pipeline, not a seed-only interval on a fixed roster. More seeds improve
+Monte Carlo precision but do not increase the number of independent cases.
+
+\paragraph{Decision criteria.}
+The prespecified focal setting is the boosted-tree raw score on ACS
+with eight antithetic permutation pairs. We use a 10\% one-shot failure
+benchmark. If the 95\% Clopper--Pearson interval lies entirely at or below
+that benchmark we call the setting reliable; if it lies entirely above, we
+call it unreliable. Otherwise the decision is unresolved. For selective display,
+we require a lower coverage limit of at least 50\% and an upper display-risk
+limit of at most 10\%. These two one-sided limits, each with tail probability
+2.5\%, have at least 95\% joint coverage under the independent-case model.
+The thresholds are illustrative benchmarks,
+not acceptable error rates for any particular application. Intervals across
+the broader comparison grid are pointwise, not simultaneous.
